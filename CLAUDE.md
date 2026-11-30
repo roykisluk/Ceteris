@@ -1,6 +1,6 @@
-# ResearchRoom
+# Ceteris
 
-The shared research-room engine (`room/`), its landing page (`landing/`) and the made-up example (`example/`).
+Ceteris, the shared research-room engine (`room/`), its landing page (`landing/`) and the made-up example (`example/`).
 Run `tools/pre-push` (all tests, plus the clean check: no personal names in files or commit messages) before every
 push; it is installed as the git hook. The public site (`tools/site.sh --deploy`) is the landing page at the root and
 the example room at `/demo/`.

@@ -1,4 +1,4 @@
-# ResearchRoom
+# Ceteris
 
 A dashboard for an empirical research project. It reads the figures and tables your scripts already write, and shows
 them as a *room*: one card per plot, its versions and variants behind switches, grouped by the date you read each
@@ -15,15 +15,15 @@ flips the two in place, so small changes stand out.
 
 ## Try it
 ```
-git clone <this repository's URL> ResearchRoom
-python3 ResearchRoom/room/dashboard.py --project ResearchRoom/example
+git clone <this repository's URL> Ceteris
+python3 Ceteris/room/dashboard.py --project Ceteris/example
 ```
 Open http://127.0.0.1:8765/room. The example is a made-up study of a minimum-wage rise in an invented region, drawn by
 `example/make.py`: nine plots from three sittings, with versions, switches, equations, captions, and the `.room/` files
 that name, tag and explain them. A link can open cards: `/room?open=<plot id>&open=<plot id>`. For your own project,
 clone this repository beside it and run, from the project folder:
 ```
-python3 ../ResearchRoom/room/dashboard.py --project .
+python3 ../Ceteris/room/dashboard.py --project .
 ```
 
 ## What the dashboard expects from a project
@@ -73,7 +73,7 @@ behind Cloudflare Access:
 1. Create a Pages project and an Access application that covers its hosts (plus a Bypass rule for `/favicon.ico` and
    `/apple-touch-icon.png`, which browsers fetch without a login).
 2. Fill in `[hosted]` in `.room/config.toml`.
-3. Run `python3 ../ResearchRoom/room/dashboard.py --project . --publish`.
+3. Run `python3 ../Ceteris/room/dashboard.py --project . --publish`.
 
 Publishing refuses to deploy unless each listed host still redirects to your Access login. After a deploy it also
 checks the deployment's own address (`<hash>.<project>.pages.dev`, which every deploy gets): Access must cover it, or
@@ -82,7 +82,7 @@ folder, a full copy of the export: add it to your `.gitignore`. We note one limi
 your script numbers and names; only the labelled name fields are blanked.
 
 ## The Claude panel (optional)
-`uv run --with claude-agent-sdk python ../ResearchRoom/room/dashboard.py --project . --claude` adds a panel that
+`uv run --with claude-agent-sdk python ../Ceteris/room/dashboard.py --project . --claude` adds a panel that
 answers questions about a plot with Claude Code. It runs on the Claude Code login of whoever starts the server, with
 that person's settings, and it can edit, commit and push in the project. It is for the project's owner only: do not
 expose it to anyone else. Collaborators get the published copy, which has no panel.
