@@ -51,6 +51,10 @@ SYS = f"""You are answering inside {WHO}'s research control room (the dashboard 
 - You may read, run and edit as in a terminal session; anything the settings do not allow asks {WHO} through a card.
 - Never commit or push on your own. If {WHO} asks for a commit, run `git commit -m "<message>"`: the dashboard shows {WHO} a card and commits the files they tick.
 """ + PLAIN
+# Talk in the room (12-21): a spoken conversation about the plot on screen, each answer read aloud by the browser
+VOICE_NOTE = ("This is a spoken conversation: the answer is read aloud. Keep the Question, Label and Title lines, then answer "
+              "the way a colleague would across the table: two to four short sentences, plain words, no lists, tables, headings, "
+              "symbols, file names or ### sections. If it needs more, say the gist and offer to go on.")
 if _pf := CFG.get("claude", {}).get("prompt_file"):  # the project's own lines, appended (.room/claude-prompt.md)
     try:
         with open(os.path.join(ROOT, _pf), encoding="utf-8") as _fh:
@@ -396,6 +400,8 @@ class Hub:
                            f"Showing: {ctx.get('variant', '')}\nFile: {ctx.get('path', '')} (open it with Read to see it)\n"
                            f"Drawn by: {ctx.get('script', '')}\n" + (f"Caption: {ctx['caption']}\n" if ctx.get("caption") else "")
                            + f"\n{asker}'s question: {run['text']}")
+        if ctx.get("voice"):  # the room's Talk (12-21): the answer is read aloud
+            prompt_text += "\n\n" + VOICE_NOTE
         if history:  # a follow-up across roles starts fresh from what the dashboard shows of the thread
             prompt_text = f"The thread so far, as the dashboard shows it:\n\n{history}\n\n" + prompt_text
 
