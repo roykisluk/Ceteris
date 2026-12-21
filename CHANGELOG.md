@@ -2,6 +2,16 @@
 
 One line for each change that asks a project to do something. Fetch updates with `git pull`.
 
+## 2026-12-21
+- The Brief (`/room?brief=`) and its chat column are gone, and so is Purpose · How · Results: each figure's details open
+  with its Question (the meeting's words), Method (short bullets) and Conclusion (one sentence, no numbers), from
+  `.room/about.tsv` with the columns `question`, `method` (bullets split by `|`) and `conclusion`. To do: rewrite the
+  rows; until then an old file is read as the new columns, with `.room/whatis.tsv`'s question and answer first, and
+  `--about-todo` lists every row. `docs/runs/takeaways_*.md` files are no longer shown (a coauthor's Claude still reads them).
+- The tree is by meeting by default (`.room/tasks.tsv`); the "by task" box is gone. To do: nothing.
+- A Read box greys plots out in the tree; under `--claude` the owner's marks go to `.room/readmarks.tsv`. To do: commit it
+  or add it to `.gitignore`, as you like.
+
 ## 2026-11-27
 - The scripts behind `out/<run>/RELEASE/` figures are looked for in `code/results/` unless `.room/config.toml` sets
   `results_code` to another folder; their script ids are now `results:<script>`. To do: a project keeping those

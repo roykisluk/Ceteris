@@ -216,8 +216,9 @@ for v in (1, 2):
              for out in ("Employment", "Wages", "Hours") if (v, out) in ES]
     table(f"09_main_regressions_v{v}.csv", v + 1, rows)
 
-# .room/about.tsv: Purpose, How, What it shows under each figure, each row with the fingerprint of the newest files and
-# captions it describes (dashboard.py fingerprint): redraw a figure and its row reads "outdated" until rewritten
+# .room/about.tsv: Question, Method, Conclusion beside each figure, each row with the fingerprint of the newest files and
+# captions it describes (dashboard.py fingerprint): redraw a figure and its row reads "outdated" until rewritten. The
+# question is the meeting's own; the method a few bullets, "|" between them; the conclusion one sentence, no numbers.
 
 
 def fingerprint(paths):
@@ -226,32 +227,30 @@ def fingerprint(paths):
     return hashlib.md5("".join(md5(p) for p in files).encode()).hexdigest()[:12]
 
 
-e2, w2 = ES[(2, "Employment")], ES[(2, "Wages")]
 ABOUT = [
     ("figures/01_wage_distribution.pdf", ["figures/01_wage_distribution_v2.pdf"],
-     "Shows how far into the wage distribution the new minimum reached.",
-     "Counts the jobs at each hourly wage in 2018 and in 2020.",
-     f"The share of jobs paid below 12.50 falls from {s18:.1f} percent to {s20:.1f} percent."),
+     "How many jobs did the new minimum reach?",
+     "Jobs counted at each hourly wage|2018 against 2020",
+     "Before the raise a large share of jobs paid less than the new minimum; after it, almost none did."),
     ("fam:Event study around the raise", [f"figures/02_event_study_v2_{o}.pdf" for o in ("employment", "wages", "hours")],
-     "Tests whether jobs were lost once the minimum rose, and how much wages and hours moved.",
-     "Compares Northvale's counties with their neighbours year by year, relative to the year before the raise.",
-     f"After the raise employment moves between {e2.min():.1f} and {e2.max():.1f} percent, while wages rise by "
-     f"{w2.min():.1f} to {w2.max():.1f} percent."),
+     "Did jobs fall once the minimum rose?",
+     "Northvale's counties against their neighbours|Year by year, relative to the year before the raise|A trend for each county",
+     "Jobs held steady while wages pulled ahead."),
     ("figures/03_bite_binscatter.pdf", ["figures/03_bite_binscatter_v1.pdf"],
-     "Asks whether places where the new minimum bit harder lost more jobs.",
-     "Bins 400 counties by the share of jobs paid below the new minimum and fits a line through all of them.",
-     f"The slope is {coef[1]:.1f}, with a standard error of {slope_se:.1f}: no sign of more job loss where the bite was larger."),
+     "Did places where the minimum bit harder lose more jobs?",
+     "400 counties, binned by the share of jobs below the new minimum|One line fitted through all of them",
+     "No: places the minimum hit harder lost no more jobs."),
     ("figures/04_effects_by_industry.pdf", ["figures/04_effects_by_industry_v1.pdf"],
-     "Looks for the industries where the raise cost jobs.",
-     "Estimates the effect of the raise separately in each industry.",
-     f"Only food service loses jobs, {IND[0][1]:.1f} percent."),
+     "Which industries lost jobs?",
+     "The effect of the raise, estimated in each industry on its own",
+     "Only food service lost jobs."),
     ("figures/07_decomposition.png", ["figures/07_decomposition_v1.png"],
-     "Splits the wage gain into raises within firms and moves between them.",
-     "Decomposes the change in the mean wage into within-firm, between-firm and composition terms.",
-     f"Raises within firms make up {PARTS[0][1]:.1f} of the {sum(x for _, x in PARTS):.1f} percent gain."),
+     "Where did the wage gain come from?",
+     "The change in the mean wage split into within-firm, between-firm and composition terms",
+     "Mostly from raises within firms, less from workers moving to better-paying firms."),
 ]
 write(os.path.join(HERE, ".room", "about.tsv"),
-      "# plot\tfingerprint\tsources\tapproved\tpurpose\thow\tshows (written by make.py)\n" +
+      "# plot\tfingerprint\tsources\tapproved\tquestion\tmethod\tconclusion (written by make.py)\n" +
       "".join(f"{pid}\t{fingerprint(fs)}\t\t{SITTING[3]}\t{a}\t{b}\t{c}\n" for pid, fs, a, b, c in ABOUT), 3)
 
 for path, s in DATED:  # noon on the sitting's day
