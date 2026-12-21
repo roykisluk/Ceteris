@@ -379,7 +379,8 @@ function listen() {
   const r = VOICE.rec = new SR(); let text = "";
   r.lang = navigator.language || "en-US"; r.interimResults = true; r.continuous = false;
   r.onresult = e => { text = [...e.results].map(x => x[0].transcript).join(""); const q = document.getElementById("q"); if (q) q.value = text; };
-  r.onerror = e => { if (["not-allowed", "service-not-allowed"].includes(e.error)) { VOICE.on = false; voiceSet("refused"); } };
+  r.onerror = e => { if (["not-allowed", "service-not-allowed"].includes(e.error)) { VOICE.on = false; voiceSet("refused"); }
+    else if (["network", "audio-capture"].includes(e.error)) { VOICE.on = false; voiceSet(e.error === "network" ? "nospeech" : "nomic"); } };
   r.onend = () => { if (VOICE.st === "listening") voiceSet(VOICE.on ? "waiting" : "");
     if (VOICE.on && text.trim()) { const b = document.getElementById("send"); if (b) b.click(); } else if (VOICE.on) setTimeout(listen, 300); };
   try { r.start(); voiceSet("listening"); } catch (e) { voiceSet(""); }
@@ -391,6 +392,7 @@ function speak(text) {
   voiceSet("speaking"); speechSynthesis.speak(u);
 }
 function talk(on) {
+  if (on && !SR) { voiceSet("none"); return; }  // the button shows anyway, so it can say why nothing happens
   VOICE.on = on;
   if (!on) { try { VOICE.rec && VOICE.rec.abort(); } catch (e) {} speechSynthesis.cancel(); voiceSet(""); return; }
   speechSynthesis.speak(new SpeechSynthesisUtterance(""));  // a tap lets this page speak later (Safari asks for one)
@@ -402,8 +404,9 @@ function heard(pid, c) {
   if (!VOICE.on || c.k !== "a" || c.live || VOICE.said.has(c.id) || !f || f.pid !== pid) return;
   VOICE.said.add(c.id); speak([c.h, c.b].filter(Boolean).join(". "));
 }
-const talkBtn = () => !SR ? "" : `<button class="btn ${VOICE.on ? "on" : ""}" id="talk" title="${VOICE.on ? "end the call" : "talk with Claude: it listens, answers aloud, and listens again"}">${
-  { listening: "🎙 Listening…", speaking: "🔊 Speaking…", waiting: "🎙 Waiting for Claude…", refused: "🎙 Microphone refused" }[VOICE.st] || (VOICE.on ? "🎙 On a call" : "🎙 Talk")}</button>`;
+const talkBtn = () => `<button class="btn ${VOICE.on ? "on" : ""}" id="talk" title="${VOICE.on ? "end the call" : "talk with Claude: it listens, answers aloud, and listens again"}">${
+  { listening: "🎙 Listening…", speaking: "🔊 Speaking…", waiting: "🎙 Waiting for Claude…", refused: "🎙 Microphone refused",
+    none: "🎙 This browser can't listen: try Safari or Chrome", nospeech: "🎙 This browser's speech service is off: try Safari or Chrome", nomic: "🎙 No microphone found" }[VOICE.st] || (VOICE.on ? "🎙 On a call" : "🎙 Talk")}</button>`;
 
 /* ---------- the cards: a grid that fits the room; the wheel zooms the plot under the mouse ---------- */
 function plotCard(c) {

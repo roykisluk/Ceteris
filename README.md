@@ -79,7 +79,7 @@ edit of a script counts as a change.
   window under 1100 px.
 - **🎙 Talk** (in the Claude panel): a spoken conversation. The browser listens, sends what you said when you stop
   talking, reads the answer aloud and listens again; Talk again, or Esc, ends it. It uses the browser's own speech
-  tools (Safari and Chrome have them, Firefox does not).
+  tools: Safari and Chrome have them; in a browser without them (Firefox, and some Chromium-based ones) the button says so.
 
 ## Publishing (optional)
 `--export DIR` writes the room as static files that any static host can serve. The built-in recipe is Cloudflare Pages
