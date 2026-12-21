@@ -6,7 +6,7 @@ result. You run it on your own project; nothing is uploaded unless you publish i
 On a card with several versions, `⇆ v1` opens the older version beside it (cards of one plot zoom together) and `◐`
 flips the two in place, so small changes stand out.
 
-![The room: plots grouped by read date and task on the left, four open cards, the details of one on the right](landing/room.webp)
+![The room: plots grouped by meeting and task on the left, four open cards, the details of one on the right](landing/room.webp)
 
 ## What you need
 - Python 3.11 or newer, and poppler (`pdftoppm`) to show PDF figures: `apt install poppler-utils` or `brew install poppler`.
@@ -37,14 +37,17 @@ python3 ../Ceteris/room/dashboard.py --project .
   An output whose number no script carries is a plot of its own. We note one limit: a file not named `N_name_vK.ext`,
   or one whose number several scripts carry while none matches its first word, is listed at `/all` only; the export
   names each such file.
-- **A sitting's brief** (optional): `docs/runs/takeaways_<read date>.md`, opened at `/room?brief=<read date>` (the
-  room's tree links it from that date). One `## N. <the ask, as a question or sentence>` per point, then these lines:
-  `ask: <who and when> | <https link>` (or `ask: <who and when>`, or `ask: none` for a result nobody asked for, listed
-  under "Also found"), `exhibit: <file>` (the plot the room opens) and `also: <file>, <file>`, then the text. A
-  `## Still open` section lists the asks that sitting did not answer, `- <text> | <https link>` a line. The room
-  flags any number in the text that no read-out of that date gives. Example: `example/docs/runs/takeaways_2026-11-03.md`.
-  With the Claude panel, the owner also gets a chat column there: one resumable chat per sitting (`+ New` and a menu
-  of earlier ones), saved in `.room/chats/`, which ignores itself, never in `docs/qa/` and never shown to coauthors.
+- **Question · Method · Conclusion** (optional): `.room/about.tsv`, one row per figure, tab-separated: the plot id, the
+  fingerprint of the files it was written about (`--about-todo` gives it), its sources, the date approved, then the three
+  parts. The **question** in the meeting's own words; the **method** as a few short bullets, `|` between them; the
+  **conclusion** one plain sentence with no numbers (the room flags a number in it). They open at the top of the plot's
+  details. `--about-todo` lists the figures with no row, or one written about an older drawing, with the task each one
+  answers. A file still in the old Purpose / How / Results columns is read as Question / Method / Conclusion and listed
+  by `--about-todo` for a rewrite. Example: `example/.room/about.tsv`.
+- **Meetings and tasks** (optional): `.room/tasks.tsv`, one line per task a meeting set, `<task><TAB><meeting
+  date><TAB><tag>, <tag>`. The tree then reads Meeting 1, 2, … (by date, the newest first), each meeting's tasks as Task
+  1, 2, … in the file's order, and under each task the plots carrying its tags (a plot goes to the first task that fits);
+  then the plots no task asked for. Without it, or with "by read date" picked, the tree is by read date.
 - **Files a figure script may write beside an output** (`<stem>` is the file name without its extension):
   `<stem>.txt`, the caption; `<stem>.eq.json`, the estimating equation as `{"eq": "<TeX>", "notes": [...]}`;
   `<stem>.variant.json`, the family a figure belongs to and its option on each switch; `<stem>.ptype`, the plot type;
@@ -66,6 +69,17 @@ with no record yet is flagged `older` when a source is newer than it, by date. `
 that writes the same bytes clears the flag on the machine that wrote the record, by the output's new date; elsewhere
 (another machine, a fresh clone) it keeps the flag until the output's bytes change. We note one limit: a comment-only
 edit of a script counts as a change.
+
+## Reading in the room
+- **Read**: the box in a plot's details greys it out in the tree, and a task or meeting once all of it is read, until a
+  newer file of the plot is drawn. With the Claude panel on, the owner's marks are kept in `.room/readmarks.tsv`, so
+  every device of theirs shares them (add it to `.gitignore` to keep them out of git); anyone else's stay in their browser.
+- **Details** (in the top bar): Side puts a plot's details beside the cards, Below puts them under the cards (a grip sets
+  their height), and Auto picks Below on a touch screen under 1400 px wide, such as an iPad either way up, or in any
+  window under 1100 px.
+- **🎙 Talk** (in the Claude panel): a spoken conversation. The browser listens, sends what you said when you stop
+  talking, reads the answer aloud and listens again; Talk again, or Esc, ends it. It uses the browser's own speech
+  tools (Safari and Chrome have them, Firefox does not).
 
 ## Publishing (optional)
 `--export DIR` writes the room as static files that any static host can serve. The built-in recipe is Cloudflare Pages

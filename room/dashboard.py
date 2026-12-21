@@ -545,23 +545,36 @@ def minicb(defs):
             + "".join(f"<dt><code>{html.escape(n)}</code></dt><dd>{prose(d)[3:-4]}</dd>" for n, d in defs) + "</dl></details>")
 
 
-# Under each figure, three sentences: Purpose, How, What it shows (10-20). Claude writes them into .room/about.tsv
-# after each readback (`--about-todo` lists the plots without a current row); the owner approves each in the
-# room. A row holds the fingerprint of the figure and caption it was written about, so a redraw puts it back to
-# "outdated"; every number in What it shows must be given by the caption or the row's sources (unmatched()).
+# Beside each figure, three parts (12-21, in place of Purpose · How · Results and the Brief): the Question, in the
+# meeting's own words; the Method, a few short bullets ("|" between them in the file); the Conclusion, one plain
+# sentence with no numbers. Claude writes them into .room/about.tsv after each readback (`--about-todo` lists the plots
+# without a current row). A row holds the fingerprint of the figure and caption it was written about, so a redraw puts
+# it back to "outdated"; a number in the Conclusion is flagged. A file still in the old columns (purpose, how, shows)
+# is read as question, method, conclusion, with .room/whatis.tsv's question and answer first where a plot has them,
+# and every row counts as outdated, so --about-todo lists it for a rewrite.
 ABOUT = os.path.join(DATA, "about.tsv")
-ABOUT_COLS = ("plot", "print", "sources", "approved", "purpose", "how", "shows")
+ABOUT_COLS = ("plot", "print", "sources", "approved", "question", "method", "conclusion")
 NUM = re.compile(r"(?<![\w.])[-−]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?")  # prose: 12,345 is one number
 VAL = re.compile(r"[-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?")  # a source's cells: -6.25e-05,0.28 is two
 MD5 = {}  # (path, mtime) -> md5, like PNG
 
 
-def about_rows():
-    if not os.path.isfile(ABOUT):
+def about_rows(path=None, said=None):
+    """{plot id: row}; a file in the old columns (its header names "purpose") comes back with old=True on each row."""
+    path = path or ABOUT
+    if not os.path.isfile(path):
         return {}
-    with open(ABOUT, encoding="utf-8") as fh:
-        return {r[0]: dict(zip(ABOUT_COLS, r)) for l in fh if l.strip() and not l.startswith("#")
-                and len(r := l.rstrip("\n").split("\t")) == len(ABOUT_COLS)}
+    with open(path, encoding="utf-8") as fh:
+        lines = fh.readlines()
+    old = any(l.startswith("#") and "purpose" in l for l in lines)
+    rows = {r[0]: dict(zip(ABOUT_COLS, r), old=old) for l in lines if l.strip() and not l.startswith("#")
+            and len(r := l.rstrip("\n").split("\t")) == len(ABOUT_COLS)}
+    if old:  # the old What is this? question and answer are already plain words: they come first
+        said = whatis_rows() if said is None else said
+        for pid, r in rows.items():
+            w = said.get(pid) or {}
+            r.update(question=w.get("text") or r["question"], conclusion=w.get("answer") or r["conclusion"])
+    return rows
 
 
 def md5(path):
@@ -625,12 +638,11 @@ def unmatched(sentence, texts, exact=""):
 
 
 def about_of(p, row):
-    """The three sentences for the room: text, status (approved, draft or outdated) and the unmatched numbers."""
-    caps = [q for q in about_files(p) if q.endswith(".txt")]
-    texts = [source_text(s) for s in row["sources"].split(";")]
-    status = "outdated" if row["print"] != fingerprint(p) else "approved" if row["approved"] else "draft"
-    return dict(purpose=row["purpose"], how=row["how"], shows=row["shows"], status=status,
-                unmatched=unmatched(row["shows"], texts, "\n".join(source_text(q) for q in caps)))
+    """The three parts for the room: question, method (a list of bullets), conclusion, status (approved, draft or
+    outdated) and the numbers the conclusion should not hold."""
+    status = "outdated" if row.get("old") or row["print"] != fingerprint(p) else "approved" if row["approved"] else "draft"
+    return dict(question=row["question"].strip(), method=[b.strip() for b in row["method"].split("|") if b.strip()],
+                conclusion=row["conclusion"].strip(), status=status, numbers=nums(row["conclusion"]))
 
 
 def approve(pid, day=None, path=ABOUT, col=3, cols=len(ABOUT_COLS)):
@@ -665,8 +677,8 @@ def tags():
 
 
 # Tasks (10-21): the requests a meeting set, each found by the tags of its plots. .room/tasks.tsv,
-# "<task name>\t<meeting date>\t<tag>, <tag>"; the room's "by read date" tree splits each sitting by them (a plot goes
-# to the first task whose tags it carries; one with none goes to Other). On the hosted copy too.
+# "<task name>\t<meeting date>\t<tag>, <tag>"; the room's tree is by meeting, then task (12-21: a plot goes to the first
+# task whose tags it carries; one with none goes under "Not from a task"). On the hosted copy too.
 TASKS = os.path.join(DATA, "tasks.tsv")
 
 
@@ -700,6 +712,30 @@ def archive(ids, on, day=None, path=ARCHIVED):
     os.makedirs(os.path.dirname(path), exist_ok=True)  # a project with no .room/ yet
     with open(path, "w", encoding="utf-8") as fh:
         fh.writelines(out + ([f"{i}\t{day or time.strftime('%Y-%m-%d')}\n" for i in ids] if on else []))
+    return True
+
+
+# The owner's read marks (12-21): the Read box in the room's details greys a plot out in the tree until a newer file of
+# it is drawn. .room/readmarks.tsv, "<plot id>\t<newest file's time>"; the room's own, under --claude, so the Mac and
+# the iPad share them; a collaborator's (or a room without Claude) stay in that browser.
+READMARKS = os.path.join(DATA, "readmarks.tsv")
+
+
+def readmarks(path=READMARKS):
+    if not os.path.isfile(path):
+        return {}
+    with open(path, encoding="utf-8") as fh:
+        return {r[0]: r[1] for l in fh if not l.startswith("#") and len(r := l.rstrip("\n").split("\t")) == 2}
+
+
+def readmark(pid, stamp, path=READMARKS):
+    """The plot leaves the file and, with a stamp (digits: its newest file's time), comes back with it."""
+    stamp = str(stamp or "")
+    if not re.fullmatch(r"\d*", stamp) or not archive([pid], False, path=path):
+        return False
+    if stamp:
+        with open(path, "a", encoding="utf-8") as fh:
+            fh.write(f"{pid}\t{stamp}\n")
     return True
 
 
@@ -823,7 +859,6 @@ def index_now(bundled=True):
             p["about"] = dict(about_of(p, rows[pid]), key=pid)
     if bundled:
         bundle(ix, names(), options(), lambda path: set(WORD.findall(page_text(path).lower())))
-    ix["takeaways"], ix["still_open"] = takeaways(ix), still_open()
     gone, said, marked, helps = archived(), whatis_rows(), marks(), switch_help()
     for pid, p in ix["plots"].items():
         p["help"] = {a: h for a, _ in p["axes"] if (h := helps.get((p["nn"], a)) or helps.get(("*", a)))}
@@ -845,57 +880,6 @@ def index_now(bundled=True):
     ix["story"] = [dict(r, from_ok=r["from"] in ix["plots"], to_ok=r["to"] in ix["plots"]) for r in story_rows()]
     ix["site"] = f"https://{HOSTED['hosts'][0]}/" if HOSTED.get("hosts") else ""  # the room's 🔗 links point here
     return ix
-
-
-# A sitting's main takeaways (10-20): docs/runs/takeaways_<read date>.md, written at read-back in findings.md's
-# format, one "## N. <plain sentence>" per point, its exhibit and also lines naming the files that support it. The
-# room's "by read date" tree opens them as a box on the canvas, for collaborators too; asking Claude about a point is
-# The owner's alone (everything but Claude; 10-20). The Brief mode (/room?brief=<read date>, 11-18) walks them ask by
-# ask: "ask: <who and when> | <link>" names who asked a point ("ask: none" for one nobody asked), and a "## Still open"
-# section lists, "- <text> | <link>" a line, the asks that sitting did not answer.
-TAKEAWAYS = re.compile(r"^takeaways_(\d{4}-\d\d-\d\d)\.md$")
-
-
-def takeaway_texts():
-    runs = os.path.join(ROOT, "docs", "runs")
-    return {m[1]: open(os.path.join(runs, n), encoding="utf-8").read() for n in ls("docs", "runs") if (m := TAKEAWAYS.match(n))}
-
-
-def ask_of(s):
-    """'who | link' -> {t, link}; the link only when it is https (no other address reaches the page)."""
-    t, _, link = s.partition("|")
-    return dict(t=t.strip(), link=link.strip() if link.strip().startswith("https://") else "")
-
-
-def still_open(texts=None):
-    """{read date: [{t, link}]}: the "- text | link" lines of each brief file's "## Still open" section."""
-    texts = takeaway_texts() if texts is None else texts
-    return {d: [ask_of(x[2:]) for x in parse_findings(text)["open"].splitlines() if x.startswith("- ")] for d, text in texts.items()}
-
-
-def takeaways(ix, texts=None, readouts=None):
-    """{read date: [{n, t, body, plots: [[pid, combo]], missing, ask, unchecked}]}; texts ({date: text}) only for the
-    selftest. ask: None for "ask: none", else {t, link}. unchecked: the body's numbers no readout of that date gives
-    (readouts: {date: [text]}, by default every docs/runs/readout_<date>_*.md)."""
-    if texts is None:
-        texts = takeaway_texts()
-        if readouts is None:
-            runs = os.path.join(ROOT, "docs", "runs")
-            readouts = {}
-            for n in ls("docs", "runs"):
-                if (m := READOUT.match(n)):
-                    readouts.setdefault(m[1], []).append(open(os.path.join(runs, n), encoding="utf-8").read())
-    readouts = readouts or {}
-    by_path = {f["path"]: [pid, c] for pid, p in ix["plots"].items() for c, f in p["files"].items()}
-    out = {}
-    for d, text in texts.items():
-        out[d] = [dict(n=i + 1, t=re.sub(r"^\d+\.\s*", "", x["title"]), body=x["body"],
-                       plots=[by_path[q] for q in paths if q in by_path], missing=[q for q in paths if q not in by_path],
-                       ask=None if x.get("ask", "").lower() == "none" else ask_of(x.get("ask", "")),
-                       unchecked=unmatched(x["body"], readouts.get(d, [])))
-                  for i, x in enumerate(parse_findings(text)["findings"])
-                  for paths in [([x["exhibit"]] if x.get("exhibit") else []) + x["also"]]]
-    return out
 
 
 # Results figures stay where the readback files them, out/<NN_function_vK>/RELEASE/ (10-20): one
@@ -1239,13 +1223,15 @@ def bundle(ix, names={}, rows=(), words=lambda path: set()):
 
 def about_todo():
     """The figure plots with no row in .room/about.tsv or one written about an older drawing, as JSON lines with what a
-    writer reads: the plot's files, its caption, its script and the tables that script writes."""
+    writer reads: the plot's files, its caption, its script, the tables that script writes, and the task it answers (the
+    meeting's words for its Question)."""
     ix, rows = index_now(bundled=False), about_rows()
     for pid, p in sorted(ix["plots"].items()):
         a = p.get("about")
         if p["kind"] != "figure" or (a and a["status"] != "outdated"):
             continue
-        print(json.dumps(dict(plot=pid, title=p["title"], read=p["read"], why="outdated" if a else "missing",
+        print(json.dumps(dict(plot=pid, title=p["title"], read=p["read"], task=task_of(p),
+                              why="old columns" if a and rows.get(pid, {}).get("old") else "outdated" if a else "missing",
                               print=fingerprint(p), files=about_files(p), script=p["script"],
                               tables=sorted(f"{d}/{n}" for d in ([os.path.dirname(about_files(p)[0])] if pid.startswith("out/")
                                                                  else ["tables"])
@@ -1358,7 +1344,7 @@ def hosted(ix, since=FLOOR, born={}):
     """The index for the hosted room (plan docs/plans/2026-10-15-hosted-room.md): every file written since the
     disclosure floor, older versions and archived plots included, since collaborators see everything but the Claude
     features (10-20); no script numbers or file names. Option values left with no file are dropped; a finding or a
-    takeaway naming a dropped file points at its plot's main file. The "older" flag (modification times) is left out:
+    finding naming a dropped file points at its plot's main file. The "older" flag (modification times) is left out:
     the hosted copy is built from a clone, where those times mean nothing; "stale" (by content) stays, without its
     "why", which names files."""
     ix = json.loads(json.dumps(ix))
@@ -1378,9 +1364,6 @@ def hosted(ix, since=FLOOR, born={}):
     at = lambda pid, c: [pid, c if c in ix["plots"][pid]["files"] else main_key(ix["plots"][pid])]
     for x in ix["findings"]:
         x.update(plots=[at(pid, c) for pid, c in x["plots"] if pid in ix["plots"]], missing=[])
-    for points in ix.get("takeaways", {}).values():
-        for x in points:
-            x.update(plots=[at(pid, c) for pid, c in x["plots"] if pid in ix["plots"]], missing=[])
     for r in ix.get("story", []):  # Graph D: a plot dropped here keeps its stored title, without a link; no sources
         r.update(from_ok=r["from"] in ix["plots"], to_ok=r["to"] in ix["plots"], source="")
     return dict(ix, scripts=[], hosted=True)
@@ -1814,9 +1797,9 @@ def export(out):
     if nohelp:  # each wants a row in .room/switches.tsv (the room's ⓘ beside the switch)
         print(f"{len(nohelp)} switches have no help: " + ", ".join(nohelp), file=sys.stderr)
     inner = sorted({a["key"] for p in ix["plots"].values() for a in [p.get("about")] + [f.get("about") for f in p["files"].values()]
-                    if a and INTERNAL.search(" ".join(a[k] for k in ("purpose", "how", "shows")))})
+                    if a and INTERNAL.search(" ".join([a["question"], a["conclusion"], *a["method"]]))})
     if inner:  # the hosted sentences name things by meaning (memory: internal names)
-        print(f"{len(inner)} approved Purpose / How / What it shows rows show a file or code name (.room/about.tsv):\n  "
+        print(f"{len(inner)} Question / Method / Conclusion rows show a file or code name (.room/about.tsv):\n  "
               + "\n  ".join(inner), file=sys.stderr)
     said = sorted(p["whatis"]["key"] for p in ix["plots"].values() if p.get("whatis") and INTERNAL.search(p["whatis"]["text"] + " " + p["whatis"]["answer"]))
     if said:
@@ -1827,10 +1810,6 @@ def export(out):
     told = [r["id"] for r in ix["story"] if INTERNAL.search(" ".join(r[k] for k in ("question", "answer", "from_title", "to_title")))]
     if told:
         print(f"{len(told)} Graph D rows show a file or code name (.room/story.tsv): {', '.join(told)}", file=sys.stderr)
-    tk = sorted(f"{d} point {x['n']}" for d, xs in ix.get("takeaways", {}).items() for x in xs if INTERNAL.search(" ".join([x["t"], x["body"], (x.get("ask") or {}).get("t", "")])))
-    tk += sorted(f"{d} still open" for d, xs in ix.get("still_open", {}).items() if INTERNAL.search(" ".join(x["t"] for x in xs)))
-    if tk:  # collaborators read them now (10-20)
-        print(f"{len(tk)} takeaways show a script, file or version name (docs/runs/takeaways_*.md):\n  " + "\n  ".join(tk), file=sys.stderr)
     raw = sorted(pid for pid in ix["plots"] if full["plots"][pid].get("unnamed"))
     if raw:  # a chip that shows a file-name token: a row for it in .room/options.tsv (--labels-todo lists them)
         print(f"{len(raw)} plots show a chip named by a file-name token (.room/options.tsv):\n  " + "\n  ".join(raw), file=sys.stderr)
@@ -1864,7 +1843,7 @@ def reader_dir(out):
         for f in p["files"].values():
             stem = f["path"].rsplit(".", 1)[0]
             paths |= {f["path"], stem + ".txt", stem + EQ_TXT, stem + LAYERS}
-    paths |= {os.path.relpath(FINDINGS, ROOT)} | {f"docs/runs/{n}" for n in ls("docs", "runs") if TAKEAWAYS.match(n)}
+    paths |= {os.path.relpath(FINDINGS, ROOT)} | {f"docs/runs/{n}" for n in ls("docs", "runs") if re.match(r"^takeaways_\d{4}-\d\d-\d\d\.md$", n)}
     code = subprocess.run(["git", "-C", ROOT, "ls-files", "-z", "--", "code"], capture_output=True, text=True).stdout.split("\0")
     paths |= {c for c in code if c.lower().endswith(CODE_EXT)}
     n = 0
@@ -2069,7 +2048,7 @@ def publish():
 # Access app (QA_SERVICE_ID: the token's client id) and forwards the reader's own Access login for the site (PAGES_AUD)
 SERVICE_ID, PAGES_AUD = os.environ.get("QA_SERVICE_ID", ""), os.environ.get("PAGES_AUD", "")
 WHO_NAMES = {str(e).lower(): str(n) for e, n in HOSTED.get("names", {}).items()}  # [hosted] names: email -> name on the cards
-OWNER_ONLY = {"/api/approve", "/api/archive", "/api/importance", "/api/share"}
+OWNER_ONLY = {"/api/approve", "/api/archive", "/api/importance", "/api/share", "/api/readmark"}
 
 
 def claims(tok, aud, key=None):
@@ -2136,7 +2115,8 @@ class Handler(BaseHTTPRequestHandler):  # GET, plus POST for the Claude panel un
         if path == "/api/hello":
             return self.send(200, json.dumps(dict(ok=True, role=who[0], who=who[1])).encode(), "application/json")
         if path == "/api/marks":  # the hosted copy's index.json is the last publish: archive and marks since then (11-21)
-            return self.send(200, json.dumps(dict(archived=sorted(archived()), importance=marks())).encode(), "application/json")
+            return self.send(200, json.dumps(dict(archived=sorted(archived()), importance=marks(),
+                                                  readmarks=readmarks() if who[0] == "owner" else {})).encode(), "application/json")
         if path == "/api/threads":  # a reader's view: the plots the shared site shows, no steps or approvals (agent.Hub.view)
             return self.send(200, json.dumps(dict(cards=HUB.view(who[0]), status=HUB.status)).encode(), "application/json")
         if path == "/api/events":  # server-sent events: every card change and status change, until the page goes away
@@ -2184,6 +2164,9 @@ class Handler(BaseHTTPRequestHandler):  # GET, plus POST for the Claude panel un
         elif path == "/api/importance" and isinstance(d.get("ids"), list):
             with WRITE:
                 out = dict(ok=mark(d["ids"], d.get("level") or ""))
+        elif path == "/api/readmark" and isinstance(d.get("id"), str):
+            with WRITE:
+                out = dict(ok=readmark(d["id"], d.get("stamp")))
         elif path == "/api/share" and d.get("plot") and d.get("id"):
             out = dict(ok=HUB.share(d["plot"], d["id"], d.get("on")))
         else:
@@ -2450,6 +2433,18 @@ def selftest():
         open(tsv, "w").writelines(rows)
         assert approve("figures/b.pdf", "2026-10-20", tsv) and not approve("figures/zz.pdf", "2026-10-20", tsv)
         assert open(tsv).readlines() == rows[:2] + ["figures/b.pdf\tx\ts\t2026-10-20\tP.\tH.\tS.\n"]
+        # Question · Method · Conclusion (12-21): the method's bullets split at "|"; a number in the conclusion is flagged
+        assert about_rows(tsv, {})["figures/a.pdf"]["question"] == "P." and not about_rows(tsv, {})["figures/a.pdf"]["old"]
+        g0["fingerprint"], fp0 = (lambda p: "x"), fingerprint
+        try:
+            a = about_of({}, dict(print="x", approved="", question="Did it fall? ", method="One | two||", conclusion="It fell by 3.5."))
+            assert a == dict(question="Did it fall?", method=["One", "two"], conclusion="It fell by 3.5.", status="draft", numbers=["3.5"]), a
+            # a file still in the old columns: What is this? gives the question and the answer first, and every row is outdated
+            open(tsv, "w").write("# plot\tfingerprint\tsources\tapproved\tpurpose\thow\tshows\nfigures/a.pdf\tx\ts\t\tP.\tH.\tS.\n")
+            old = about_rows(tsv, {"figures/a.pdf": dict(text="Why?", answer="Because.", status="draft")})["figures/a.pdf"]
+            assert (old["question"], old["method"], old["conclusion"]) == ("Why?", "H.", "Because.") and about_of({}, old)["status"] == "outdated"
+        finally:
+            g0["fingerprint"] = fp0
     # bundling (bundle): pages one token apart with one title head are one plot, a window and a glued pair one chip
     # each; a different head stays apart; a loose page beside a sidecar family joins it with its neighbour's choices
     assert tokens("63_isf_2b_firm_links_any_start") == ("isf", "2b", "firm", "links", "any", "start")
@@ -2532,6 +2527,9 @@ def selftest():
         assert mark(["fam:X", "figures/a.pdf"], "!!", "2026-10-21", imp) and marks(imp) == {"fam:X": "!!", "figures/a.pdf": "!!"}
         assert mark(["fam:X"], "!!!", path=imp) and mark(["figures/a.pdf"], "", path=imp) and marks(imp) == {"fam:X": "!!!"}
         assert not mark(["fam:X"], "high", path=imp) and not mark(["a\tb"], "!", path=imp) and marks(imp) == {"fam:X": "!!!"}
+        rm = os.path.join(tmp, "readmarks.tsv")  # the owner's Read box: set, moved to a newer drawing, cleared; a bad stamp writes nothing
+        assert readmark("fam:X", 1700000000, rm) and readmark("fam:X", "1700000500", rm) and readmarks(rm) == {"fam:X": "1700000500"}
+        assert not readmark("fam:X", "1e9", rm) and not readmark("a\tb", "1", rm) and readmark("fam:X", "", rm) and readmarks(rm) == {}
         wt = os.path.join(tmp, "whatis.tsv")
         open(wt, "w").write("fam:X\t\tOne line.\n")
         assert approve("fam:X", "2026-10-20", wt, col=1, cols=3) and open(wt).read() == "fam:X\t2026-10-20\tOne line.\n"
@@ -2601,27 +2599,6 @@ def selftest():
     PUBLIC, AUD, TOKEN = "", "", ""
     assert not allowed({"Host": "room.example.com"})
     assert chat_refused("reader", {"plot": "chat:2026-11-16:1"}) and not chat_refused("owner", {"plot": "chat:2026-11-16:1"}) and not chat_refused("reader", {"plot": "p"})
-    # a sitting's takeaways: points numbered in order, files mapped to their plot and option, unknown files listed
-    tk = takeaways(I, {"2026-10-20": "# T\n\n## 1. Wages rise.\nexhibit: figures/76_bins_count10_v2.pdf\nalso: figures/gone_v1.pdf\n"
-                                     "Slope 0.41.\n\n## 2. Nothing to draw.\nA count only.\n"})["2026-10-20"]
-    assert [(x["n"], x["t"], x["body"]) for x in tk] == [(1, "Wages rise.", "Slope 0.41."), (2, "Nothing to draw.", "A count only.")], tk
-    assert tk[0]["plots"] == [[pid, c] for pid, p in I["plots"].items() for c, f in p["files"].items()
-                              if f["path"] == "figures/76_bins_count10_v2.pdf"] and tk[0]["missing"] == ["figures/gone_v1.pdf"], tk[0]
-    Ht = hosted(dict(I, takeaways={"d": tk}), since=0)["takeaways"]["d"]  # on the hosted copy too, files dropped there pointing at their plot
-    assert Ht[0]["plots"] == tk[0]["plots"] and Ht[0]["missing"] == [] and Ht[1]["plots"] == [], Ht
-    # the brief: who asked each point, the numbers no readout of that date gives, and the asks still open
-    bt = ("# T\n\n## 1. Wages rise.\nask: Dana, meeting 10-18 | https://example.org/row\nexhibit: figures/76_bins_count10_v2.pdf\n"
-          "Slope 0.41, not 0.99.\n\n## 2. A side result.\nask: none\nA count only.\n\n## 3. A bad link.\nask: Lee | javascript:alert(1)\nText.\n\n"
-          "## Still open\n- Funding rounds: shipped, not run | https://example.org/r2\n- Book the seminar\n")
-    bk = takeaways(I, {"2026-10-20": bt}, readouts={"2026-10-20": ["the slope is 0.41"]})["2026-10-20"]
-    assert [x["n"] for x in bk] == [1, 2, 3], bk                       # "Still open" is no point
-    assert bk[0]["ask"] == {"t": "Dana, meeting 10-18", "link": "https://example.org/row"} and bk[1]["ask"] is None, bk
-    assert bk[2]["ask"] == {"t": "Lee", "link": ""}, bk[2]             # only an https link reaches the page
-    assert bk[0]["unchecked"] == ["0.99"] and bk[1]["unchecked"] == [], bk
-    assert tk[1]["ask"] == {"t": "", "link": ""}, tk[1]                # a file with no ask lines: asks, not "Also found"
-    assert still_open({"2026-10-20": bt}) == {"2026-10-20": [{"t": "Funding rounds: shipped, not run", "link": "https://example.org/r2"},
-                                                             {"t": "Book the seminar", "link": ""}]}
-    assert hosted(dict(I, takeaways={"d": bk}, still_open={"d": []}), since=0)["still_open"] == {"d": []}
     # the page shown: the equation copy beside a figure, or under figures/eq/<run>/ for a results page of that run only
     root, g = ROOT, globals()  # selftest reads ROOT above, so it is swapped through globals()
     with tempfile.TemporaryDirectory() as d:
@@ -2835,7 +2812,7 @@ if __name__ == "__main__":
     ap.add_argument("--export", metavar="DIR", help="write the room as a static site to DIR")
     ap.add_argument("--reader-dir", metavar="DIR", help="write the folder a coauthor's Claude reads to DIR (built under --claude)")
     ap.add_argument("--claude", action="store_true", help="add the owner's Claude panel to /room (needs claude-agent-sdk)")
-    ap.add_argument("--about-todo", action="store_true", help="list the figures whose Purpose / How / What it shows is missing or outdated")
+    ap.add_argument("--about-todo", action="store_true", help="list the figures whose Question / Method / Conclusion is missing or outdated")
     ap.add_argument("--check", action="store_true", help="list the newest outputs that need a rerun (stale, older, behind); exit 1 if any")
     ap.add_argument("--labels-todo", action="store_true", help="list the figures without a What is this? line or a tag, and chips named by a file-name token")
     ap.add_argument("--public", metavar="HOST", help="with --claude: also serve the room to the owner's Access login at HOST (a tunnel; env ACCESS_AUD)")

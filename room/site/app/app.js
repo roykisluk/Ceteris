@@ -1,6 +1,6 @@
 /* The control room (plan docs/plans/2026-10-15-control-room.md; rehaul 2026-11-12): the plot tree on the left, the
-   open cards in the middle, and on the right the details of the card in focus, in folds: Specification, Purpose · How ·
-   Results, Switches (open), the names' meanings, Claude, Caption. Both side panels fold to a rail and open over the
+   open cards in the middle, and on the right (or under the cards: Settings) the details of the card in focus: its Read
+   box, Question · Method · Conclusion, then folds: Specification, Switches (open), the names' meanings, Claude, Caption. Both side panels fold to a rail and open over the
    cards while the mouse is on them. Over index.json, the one index room/dashboard.py builds from figures/ and tables/.
    Plain JS, no build step. A card is one plot at one combination of its options; ticking several plots in the tree
    opens several cards, and "split" opens a second card of the same plot to set beside the first (10-15). The
@@ -17,29 +17,19 @@ const store = {  // "cr2.": the keys of the first room (layouts, navigators, dar
   get(k, d) { try { const v = localStorage.getItem("cr2." + k); return v === null ? d : v; } catch (e) { return d; } },
   set(k, v) { try { localStorage.setItem("cr2." + k, v); } catch (e) { /* private window: the toggles just reset */ } },
 };
-const PERSIST = ["theme", "kind", "order", "ptype", "model", "effort"];
+const PERSIST = ["theme", "kind", "order", "ptype", "model", "effort", "detail"];
 // the grouping by finding is gone (11-12): a stored pick of it reads by read date
-const S = { order: store.get("order", "name"), navw: +store.get("navw", 300), sidew: +store.get("sidew", 360),
+const S = { order: store.get("order", "name"), navw: +store.get("navw", 300), sidew: +store.get("sidew", 360), sideh: +store.get("sideh", 300),
+  detail: store.get("detail", "auto"),
   navmin: store.get("navmin", "0") === "1", sidemin: store.get("sidemin", "0") === "1",
-  group: store.get("group2", "read").replace(/^finding$/, "read"), theme: store.get("theme", "light"), kind: store.get("kind", "figure"), ptype: store.get("ptype", "").replace(/^all$/, ""), viewer: "owner", bytask: store.get("bytask", "1") === "1",
-  filter: "", cards: [], focus: null, replyTo: "plot", open: {}, claude: { st: "idle", t0: 0, plot: null }, brief: null,
-  chat: null, chatw: +store.get("chatw", 380), chatmin: store.get("chatmin", innerWidth < 1200 ? "1" : "0") === "1" };
+  group: store.get("group3", "meeting"), theme: store.get("theme", "light"), kind: store.get("kind", "figure"), ptype: store.get("ptype", "").replace(/^all$/, ""), viewer: "owner",
+  filter: "", cards: [], focus: null, replyTo: "plot", open: {}, claude: { st: "idle", t0: 0, plot: null } };
 { const g = new URLSearchParams(location.search).get("group");  // /room?group=read, the dashboard's "Figures by read date"
-  if (["script", "read"].includes(g)) { S.group = g; store.set("group2", g); } }
+  if (["script", "read", "meeting"].includes(g)) { S.group = g; store.set("group3", g); } }
 let NEXT = 0;
-
-/* ---------- the Brief mode (/room?brief=<read date>; DECISIONS 11-18): one sitting's takeaways, ask by ask ---------- */
-// each of the three on one line: tools/brief-test.mjs cuts them out by their first words
-const briefOrder = pts => [...pts.filter(x => x.ask !== null), ...pts.filter(x => x.ask === null)];
-const briefOf = (qs, tk) => { const q = new URLSearchParams(qs), d = q.get("brief"), pts = d && tk && Object.hasOwn(tk, d) ? tk[d] : []; if (!pts.length) return null; const n = Math.round(+q.get("point")); return { date: d, n: n ? Math.min(Math.max(1, n), pts.length) : briefOrder(pts)[0].n }; };
-// the owner asks in the sitting's thread, one per point; a coauthor in the plot's own thread, which they can see
-const briefTid = (b, role, pid) => b && role === "owner" ? `sit:${b.date}:${b.n}` : pid;
-const briefPoint = () => S.brief && I.takeaways[S.brief.date].find(x => x.n === S.brief.n);
-const sitName = d => (I.sittings || {})[d] || d;
-// the Brief's chat column (11-18): the owner's chats about this sitting, chat:<date>:<k>, kept out of the Q&A by the hub;
-// a message's parent is the chat's last answer, so each one resumes the chat's Claude session
-const chatIds = (T, date) => Object.keys(T).filter(k => k.startsWith(`chat:${date}:`)).sort((a, b) => +a.split(":").pop() - +b.split(":").pop());
-const chatParent = th => (th.filter(c => c.k === "a").pop() || { id: "plot" }).id;
+// the details beside the cards or under them (12-21): Settings' "Details" is Auto, Side or Below; Auto puts them under
+// the cards on a touch screen under 1400 px wide (an iPad, either way up) and in any window under 1100 px
+const below = () => S.detail === "below" || (S.detail === "auto" && (innerWidth < 1100 || (matchMedia("(any-pointer: coarse)").matches && innerWidth < 1400)));
 
 /* ---------- index helpers ---------- */
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -85,7 +75,7 @@ const FILTERS = [  // [state key, label, the plot's value(s)]: every viewer, as 
   ["tag", "Tag", pid => P[pid].tags || []],
   ["read", "Read", pid => P[pid].read || "before the first readout"],
   ["inF", "Finding", pid => INF.has(pid) ? "in a finding" : "not in a finding"],
-  ["about", "Purpose · How · Results", aboutState],
+  ["about", "Question · Method · Conclusion", aboutState],
   ["src", "Drawn", pid => P[pid].drawn || "locally"],
   ["flag", "Flags", pid => (P[pid].flags || []).some(x => x === "behind" || x === "older" || x === "stale") ? "needs a rerun" : "up to date"],
 ];
@@ -112,23 +102,46 @@ const focused = () => cardOf(S.focus) || S.cards[0];
 const isOpen = pid => S.cards.some(c => c.pid === pid);
 const newCard = (pid, v) => ({ id: "c" + NEXT++, pid, v: { ...(v || DEF[pid] || best(pid)) } });
 
+// The tree by meeting (12-21): Meeting N, its tasks as Task 1, Task 2… (.room/tasks.tsv, in the file's order), each
+// task's plots under it; then the plots no task asked for. A plot goes to the first task whose tags it carries. The
+// newest meeting comes first and open. Without tasks.tsv the tree is by read date. On one line each:
+// tools/meeting-test.mjs cuts them out by their first words
+const meetingsOf = (tasks, tagsOf, pids) => { const ds = [...new Set(tasks.map(t => t.meeting))].sort(), at = pid => tasks.findIndex(t => tagsOf(pid).some(x => t.tags.includes(x))); return { ms: ds.map((d, i) => ({ n: i + 1, date: d, tasks: tasks.filter(t => t.meeting === d).map((t, k) => ({ k: k + 1, name: t.name, plots: pids.filter(pid => at(pid) >= 0 && tasks[at(pid)] === t) })) })), rest: pids.filter(pid => at(pid) < 0) }; };
+const dayName = d => { const t = new Date(d + "T12:00:00"); return isNaN(t) ? d : t.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: t.getFullYear() === new Date().getFullYear() ? undefined : "numeric" }); };
 function groupsNow() {
-  if (S.group === "read") {  // newest read first and open; "" (before the first readout) last; a sitting is its date (11-12)
+  const tg = pid => (P[pid].tags || [])[0] || "￿";  // tagged plots first, by tag, so a request's pages sit together
+  const pids = Object.keys(P).sort((a, b) => tg(a).localeCompare(tg(b)) || a.localeCompare(b));
+  if (S.group === "meeting" && (I.tasks || []).length) {
+    const { ms, rest } = meetingsOf(I.tasks, pid => P[pid].tags || [], pids);
+    return ms.reverse().map((m, i) => ({ id: "meet:" + m.date, t: `Meeting ${m.n} · ${dayName(m.date)}`, closed: i > 0, plots: m.tasks.flatMap(t => t.plots),
+      subs: m.tasks.map(t => ({ t: `Task ${t.k} · ${t.name}`, plots: t.plots })) }))
+      .concat([{ id: "meet:none", t: "Not from a task", closed: true, plots: rest }]);
+  }
+  if (S.group !== "script") {  // newest read first and open; "" (before the first readout) last; a sitting is its date (11-12)
     const by = {};
-    const tg = pid => (P[pid].tags || [])[0] || "￿";  // tagged plots first, by tag, so a request's pages sit together
-    Object.keys(P).sort((a, b) => tg(a).localeCompare(tg(b)) || a.localeCompare(b)).forEach(pid => (by[P[pid].read] = by[P[pid].read] || []).push(pid));
-    return Object.keys(by).sort().reverse().map((d, i) => ({ id: "read:" + d, plots: by[d], closed: i > 0, subs: taskSubs(by[d]),
-      t: d || "Before the first readout" }));
+    pids.forEach(pid => (by[P[pid].read] = by[P[pid].read] || []).push(pid));
+    return Object.keys(by).sort().reverse().map((d, i) => ({ id: "read:" + d, plots: by[d], closed: i > 0, t: d || "Before the first readout" }));
   }
   return I.scripts.map(s => ({ id: s.id, t: s.title, plots: s.plots, closed: true }));
 }
 
-// a sitting split by the tasks a meeting set (.room/tasks.tsv; 10-21): a plot goes to the first task whose tags
-// it carries, the rest to Other; a sitting with no task's plots stays one list
-function taskSubs(ps) {
-  const T = I.tasks || [], at = pid => T.findIndex(t => (P[pid].tags || []).some(x => t.tags.includes(x)));
-  if (!ps.some(pid => at(pid) >= 0)) return null;
-  return T.map((t, i) => ({ t: t.name, plots: ps.filter(pid => at(pid) === i) })).concat([{ t: "Other", plots: ps.filter(pid => at(pid) < 0) }]);
+/* ---------- read marks (12-21): the Read box in the details greys a plot out in the tree, and a group once all of it
+   is read, until a newer file of the plot is drawn (the mark holds its newest file's time). The owner's live under
+   --claude in .room/readmarks.tsv (dashboard.py readmarks), so every device of theirs shares them; anyone else's stay
+   in this browser. ---------- */
+let RM = null;  // the room's marks, once api/marks answered for the owner
+const stampOf = pid => String(Math.max(0, ...Object.values(P[pid].files).map(f => Math.round(f.mtime || 0))));
+const localRM = () => { try { return JSON.parse(store.get("read:" + I.title, "{}")) || {}; } catch (e) { return {}; } };
+const isRead = pid => (RM && boss() ? RM : localRM())[pid] === stampOf(pid);
+function setRead(pid, on) {
+  const st = on ? stampOf(pid) : "";
+  if (RM && boss()) { RM[pid] = st; post("api/readmark", { id: pid, stamp: st }).then(r => { if (!r.ok) { delete RM[pid]; render(); } }, () => {}); }
+  else { const m = localRM(); if (on) m[pid] = st; else delete m[pid]; store.set("read:" + I.title, JSON.stringify(m)); }
+  render();
+}
+async function loadReadmarks() {
+  if (!boss()) return;
+  try { const d = await (await fetch("api/marks", { signal: AbortSignal.timeout(5000) })).json(); if (d.readmarks) RM = d.readmarks; } catch (e) {}
 }
 
 /* ---------- a card's options ---------- */
@@ -277,34 +290,37 @@ function specHTML(f) {
   const eqs = f.eq.eq.replace(/^\$|\$$/g, "").split(/,?\s*\\q?quad\s*/).map(x => `<div>${tex("$" + x + "$")}</div>`).join("");
   return `<div class="spec-eq">${eqs}</div>${f.eq.notes.length ? `<ul class="spec-notes">${f.eq.notes.map(n => `<li>${tex(n)}</li>`).join("")}</ul>` : ""}`;
 }
-// Purpose / How / Results (dashboard.py about_of; 10-20; "What it shows" is Results since 11-12): the fold line
-// says whether it is written about an older drawing or quotes a number its sources do not give; no draft label or
-// Approve (11-08: the owner does not review these). A family's file carries its own row (its member's) before the plot's.
-function aboutSec(pid, f) {
-  const a = f.about || P[pid].about, head = "Purpose · How · Results";
-  if (!a) return owner() && P[pid].kind === "figure" ? sec("about", head, `<div class="about none">None written yet.</div>`) : "";
-  const warn = a.unmatched.length ? `<div class="about-warn">Not given by its sources: ${a.unmatched.map(esc).join(", ")}</div>` : "";
-  const st = (a.status === "outdated" ? ` <span class="badge outdated">written about an older drawing</span>` : "") +
-    (warn ? ` <span class="badge outdated">numbers to check</span>` : "");
-  return sec("about", head + st, `<div class="about"><p><b>Purpose.</b> ${md(a.purpose)}</p><p><b>How.</b> ${md(a.how)}</p><p><b>Results.</b> ${md(a.shows)}</p>${warn}</div>`);
+// Question · Method · Conclusion (dashboard.py about_of; 12-21, in place of Purpose · How · Results and the Brief): the
+// question in the meeting's words, the method as short bullets, the conclusion one plain sentence. Shown open, at the
+// top of the details; a badge says when it was written about an older drawing or its conclusion holds a number.
+// A family's file carries its own row (its member's) before the plot's.
+function aboutHTML(pid, f) {
+  const a = f.about || P[pid].about;
+  if (!a) return owner() && P[pid].kind === "figure" ? `<div class="qmc none">No question, method or conclusion written yet.</div>` : "";
+  const st = (a.status === "outdated" ? `<span class="badge outdated">written about an older drawing</span>` : "") +
+    (a.numbers.length ? `<span class="badge outdated" title="the conclusion is meant to hold no numbers">numbers: ${a.numbers.map(esc).join(", ")}</span>` : "");
+  return `<div class="qmc">${st ? `<div class="qmc-st">${st}</div>` : ""}<div class="qmc-l">Question</div><p class="qmc-q">${md(a.question)}</p>
+    ${a.method.length ? `<div class="qmc-l">Method</div><ul class="qmc-m">${a.method.map(b => `<li>${md(b)}</li>`).join("")}</ul>` : ""}
+    <div class="qmc-l">Conclusion</div><p class="qmc-c">${md(a.conclusion)}</p></div>`;
 }
 // the mini codebook (dashboard.py variables): what each variable name shown in the table or figure means
 const varsHTML = f => (f.vars || []).length ? `<dl class="vars">${f.vars.map(([n, d]) => `<dt><code>${esc(n)}</code></dt><dd>${md(d)}</dd>`).join("")}</dl>` : "";
 function sideHTML() {
-  const pin = `<button class="pin" data-min="sidemin" title="${S.sidemin ? "keep this panel open" : "fold this panel to the edge; it opens while the mouse is on it"}">${S.sidemin ? "«" : "»"}</button>`;
-  const c = focused(), tid = briefTid(S.brief, ROLE, c && c.pid);  // in the Brief, the owner's thread is the point's
+  const pin = below() ? `<button class="pin" data-min="sidemin" title="${S.sidemin ? "show the details" : "fold the details away"}">${S.sidemin ? "▴" : "▾"}</button>` :
+    `<button class="pin" data-min="sidemin" title="${S.sidemin ? "keep this panel open" : "fold this panel to the edge; it opens while the mouse is on it"}">${S.sidemin ? "«" : "»"}</button>`;
+  const c = focused(), tid = c && c.pid;
   const qa = asks() && tid ? sec("claude", `Claude${thread(tid).length ? ` · ${thread(tid).length}` : ""}`, threadHTML(tid) + (thread(tid).some(q => q.id === S.replyTo) ? "" : askBar())) :
     OFFLINE ? sec("claude", "Claude", `<div class="hint">Claude is offline: its server is down. The dashboard works as usual.</div>`) : "";
-  if (!c) return `<div class="side-top">${pin}<span>Details</span></div>` + (S.brief && tid ? qa : `<div class="empty">Open a plot to see its details here.</div>`);
+  if (!c) return `<div class="side-top">${pin}<span>Details</span></div><div class="empty">Open a plot to see its details here.</div>`;
   const p = P[c.pid], f = fileOf(c);
   const flags = f.flags.map(x => `<span class="flag"${f.why ? ` title="${esc(f.why)}"` : ""}>${esc(x)}</span>`).join(" ");
   const arch = boss() ? `<button class="btn" data-archive="${esc(c.pid)}" title="${p.archived ? "show it in the tree again" : "hide it from the tree, for collaborators too; the filter's Show archived brings it back"}">${p.archived ? "Restore" : "Archive"}</button>` : "";
   const cap = f.caption_txt ? `<div class="tv cap" data-src="${esc(f.path.replace(/\.[^.]+$/, ".txt"))}">Loading…</div>` : "";
-  return `<div class="side-top">${pin}<span>Details</span></div><div class="side-head"><b>${esc(title(c.pid))}</b>${impHTML(c.pid, true)}${p.archived ? ' <span class="badge">archived</span>' : ""}
+  return `<div class="side-top">${pin}<span>Details</span></div><div class="side-body"><div class="side-a"><div class="side-head"><b>${esc(title(c.pid))}</b>${impHTML(c.pid, true)}${p.archived ? ' <span class="badge">archived</span>' : ""}
     <div class="pn-meta">${owner() ? `<span class="mono">${esc(f.path.split("/").pop())}</span><br>` : ""}updated ${esc(p.updated)} ${flags}</div>
-    <div class="pn-act"><a class="btn" href="f/${esc(f.path)}" target="_blank">Open file</a>${arch}</div></div>` +
-    sec("spec", "Specification", specHTML(f)) + aboutSec(c.pid, f) + sec("switches", "Switches", switcher(c), true) +
-    sec("vars", "What the names mean", varsHTML(f)) + qa + sec("caption", "Caption", cap);
+    <div class="pn-act"><label class="readbox" title="grey this plot out in the tree, until a newer drawing of it comes"><input type="checkbox" id="readbox" data-pid="${esc(c.pid)}" ${isRead(c.pid) ? "checked" : ""}> Read</label><a class="btn" href="f/${esc(f.path)}" target="_blank">Open file</a>${arch}</div></div>` +
+    aboutHTML(c.pid, f) + `</div><div class="side-b">` + sec("spec", "Specification", specHTML(f)) + sec("switches", "Switches", switcher(c), true) +
+    sec("vars", "What the names mean", varsHTML(f)) + qa + sec("caption", "Caption", cap) + `</div></div>`;
 }
 
 /* ---------- Q&A cards: a plot's thread in the Claude fold, each follow-up under the card it follows ---------- */
@@ -342,13 +358,52 @@ function threadHTML(pid) {
   return walk("plot", 0);
 }
 function askBar() {
-  const c = focused(), pid = briefTid(S.brief, ROLE, c && c.pid);
+  const c = focused(), pid = c && c.pid;
   if (!asks() || !pid) return "";
-  const to = (thread(pid).find(q => q.id === S.replyTo) || {}).h, about = pid.startsWith("sit:") ? `${briefPoint().n}. ${briefPoint().t}` : P[pid].title;
+  const to = (thread(pid).find(q => q.id === S.replyTo) || {}).h, about = P[pid].title;
   return `<div class="askbar"><div class="ctx">${to ? `<span>Follow-up to <b>${esc(to)}</b></span><button class="btn" data-reply="reset">cancel</button>` : `<span>Asking about <b>${esc(about)}</b></span>`}</div>
     <textarea id="q" placeholder="${to ? "Your follow-up…" : "Ask Claude about this plot…"}"></textarea>
-    <div class="askrow"><button class="btn pri" id="send" title="Enter: queued behind any run in progress">Ask ⏎</button>${boss() ? `<button class="btn" id="sendnow" title="start at once, beside any run in progress">Ask now</button>` : ""}${seg("model", [["opus", "Opus"], ["sonnet", "Sonnet"]])}${seg("effort", [["low", "low"], ["medium", "medium"], ["high", "high"]])}<span class="hint">${boss() ? "full agent · edits need your OK" : "reads only: the site's files and the analysis code"}</span></div></div>`;
+    <div class="askrow"><button class="btn pri" id="send" title="Enter: queued behind any run in progress">Ask ⏎</button>${boss() ? `<button class="btn" id="sendnow" title="start at once, beside any run in progress">Ask now</button>` : ""}${talkBtn()}${seg("model", [["opus", "Opus"], ["sonnet", "Sonnet"]])}${seg("effort", [["low", "low"], ["medium", "medium"], ["high", "high"]])}<span class="hint">${boss() ? "full agent · edits need your OK" : "reads only: the site's files and the analysis code"}</span></div></div>`;
 }
+
+/* ---------- talking with Claude (12-21): 🎙 Talk in the ask bar turns the browser's own speech tools into a call. It
+   listens (the browser's speech recognition: Safari and Chrome have it, Firefox does not), sends what was said when
+   you stop talking, reads the answer aloud when it is done, then listens again. Talk again (or Esc) ends the call.
+   The words go to Claude as a typed question would; nothing is recorded. ---------- */
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+const VOICE = { on: false, st: "", rec: null, said: new Set() };
+const spoken = s => String(s || "").replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").replace(/[`*_#>|]/g, " ").replace(/\s+/g, " ").trim();
+function voiceSet(st) { VOICE.st = st; const b = document.getElementById("talk"); if (b) b.outerHTML = talkBtn(); }
+function listen() {
+  if (!SR || !VOICE.on || VOICE.st === "listening" || speechSynthesis.speaking) return;
+  const r = VOICE.rec = new SR(); let text = "";
+  r.lang = navigator.language || "en-US"; r.interimResults = true; r.continuous = false;
+  r.onresult = e => { text = [...e.results].map(x => x[0].transcript).join(""); const q = document.getElementById("q"); if (q) q.value = text; };
+  r.onerror = e => { if (["not-allowed", "service-not-allowed"].includes(e.error)) { VOICE.on = false; voiceSet("refused"); } };
+  r.onend = () => { if (VOICE.st === "listening") voiceSet(VOICE.on ? "waiting" : "");
+    if (VOICE.on && text.trim()) { const b = document.getElementById("send"); if (b) b.click(); } else if (VOICE.on) setTimeout(listen, 300); };
+  try { r.start(); voiceSet("listening"); } catch (e) { voiceSet(""); }
+}
+function speak(text) {
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(spoken(text)); u.lang = navigator.language || "en-US";
+  u.onend = () => { voiceSet(VOICE.on ? "waiting" : ""); listen(); };
+  voiceSet("speaking"); speechSynthesis.speak(u);
+}
+function talk(on) {
+  VOICE.on = on;
+  if (!on) { try { VOICE.rec && VOICE.rec.abort(); } catch (e) {} speechSynthesis.cancel(); voiceSet(""); return; }
+  speechSynthesis.speak(new SpeechSynthesisUtterance(""));  // a tap lets this page speak later (Safari asks for one)
+  listen();
+}
+// a finished answer in the plot on screen, while talking: read aloud once
+function heard(pid, c) {
+  const f = focused();
+  if (!VOICE.on || c.k !== "a" || c.live || VOICE.said.has(c.id) || !f || f.pid !== pid) return;
+  VOICE.said.add(c.id); speak([c.h, c.b].filter(Boolean).join(". "));
+}
+const talkBtn = () => !SR ? "" : `<button class="btn ${VOICE.on ? "on" : ""}" id="talk" title="${VOICE.on ? "end the call" : "talk with Claude: it listens, answers aloud, and listens again"}">${
+  { listening: "🎙 Listening…", speaking: "🔊 Speaking…", waiting: "🎙 Waiting for Claude…", refused: "🎙 Microphone refused" }[VOICE.st] || (VOICE.on ? "🎙 On a call" : "🎙 Talk")}</button>`;
 
 /* ---------- the cards: a grid that fits the room; the wheel zooms the plot under the mouse ---------- */
 function plotCard(c) {
@@ -426,64 +481,18 @@ function treeNav() {
     const open = S.open["g:" + g.id] ?? (!g.closed || ps.some(isOpen));
     // the name on a line of its own, its tags and counts under it, so a narrow tree never squeezes it (11-12)
     const leaves = qs => qs.map(pid => { const m = tagsHTML(pid) + badges(pid);
-      return `<div class="leaf ${f && f.pid === pid ? "on" : ""} ${P[pid].archived ? "arch" : ""}"><input type="checkbox" data-tick="${esc(pid)}" ${isOpen(pid) ? "checked" : ""} title="show beside the open cards">${thumb(pid)}<div class="lb"><span class="ttl" data-sel="${esc(pid)}" title="${esc(title(pid))}">${esc(title(pid))}</span>${m ? `<div class="lm">${m}</div>` : ""}</div></div>`; }).join("");
-    const kids = g.subs && S.bytask ? g.subs.map(x => { const qs = ps.filter(pid => x.plots.includes(pid)); if (!qs.length) return "";
-      const k = `g:${g.id}|${x.t}`; return `<details class="grp sub" data-open="${esc(k)}" ${S.open[k] ?? true ? "open" : ""}><summary><span class="ttl">${esc(x.t)}</span><span class="badge">${qs.length}</span></summary><div class="kids">${leaves(qs)}</div></details>`; }).join("") : leaves(ps);
-    const bd = g.id.startsWith("read:") && ((I.takeaways || {})[g.id.slice(5)] || []).length ? g.id.slice(5) : "";
-    return `<details class="grp" data-open="g:${esc(g.id)}" ${open ? "open" : ""}><summary><span class="ttl">${esc(g.t)}</span>${bd ? `<a class="brieflink" href="?brief=${esc(bd)}" title="this sitting's results, ask by ask">Brief</a>` : ""}<span class="badge">${ps.length}</span></summary><div class="kids">${kids}</div></details>`;
+      return `<div class="leaf ${f && f.pid === pid ? "on" : ""} ${P[pid].archived ? "arch" : ""} ${isRead(pid) ? "seen" : ""}"><input type="checkbox" data-tick="${esc(pid)}" ${isOpen(pid) ? "checked" : ""} title="show beside the open cards">${thumb(pid)}<div class="lb"><span class="ttl" data-sel="${esc(pid)}" title="${esc(title(pid))}">${esc(title(pid))}</span>${m ? `<div class="lm">${m}</div>` : ""}</div></div>`; }).join("");
+    const kids = g.subs ? g.subs.map(x => { const qs = ps.filter(pid => x.plots.includes(pid)); if (!qs.length) return "";
+      const k = `g:${g.id}|${x.t}`; return `<details class="grp sub ${qs.every(isRead) ? "seen" : ""}" data-open="${esc(k)}" ${S.open[k] ?? true ? "open" : ""}><summary><span class="ttl">${esc(x.t)}</span><span class="badge">${qs.length}</span></summary><div class="kids">${leaves(qs)}</div></details>`; }).join("") : leaves(ps);
+    return `<details class="grp ${ps.every(isRead) ? "seen" : ""}" data-open="g:${esc(g.id)}" ${open ? "open" : ""}><summary><span class="ttl">${esc(g.t)}</span><span class="badge">${ps.length}</span></summary><div class="kids">${kids}</div></details>`;
   }).join("") + `</div>`;
 }
 function navPane() {
   const pin = `<button class="pin" data-min="navmin" title="${S.navmin ? "keep the list open" : "fold the list to the edge; it opens while the mouse is on it"}">${S.navmin ? "»" : "«"}</button>`;
-  const grp = I.hosted ? "" : `<select id="grp"><option value="script" ${S.group === "script" ? "selected" : ""}>by script</option><option value="read" ${S.group === "read" ? "selected" : ""}>by read date</option></select>`;
+  const opt = (v, t) => `<option value="${v}" ${S.group === v ? "selected" : ""}>${t}</option>`;
+  const grp = `<select id="grp">${(I.tasks || []).length ? opt("meeting", "by meeting") : ""}${opt("read", "by read date")}${I.hosted ? "" : opt("script", "by script")}</select>`;
   const ord = `<select id="order"><option value="name" ${S.order === "name" ? "selected" : ""}>by name</option><option value="date" ${S.order === "date" ? "selected" : ""}>newest first</option></select>`;
-  const bytask = S.group === "read" && (I.tasks || []).length ? `<label class="bytask" title="split each sitting by the tasks a meeting set"><input type="checkbox" id="bytask" ${S.bytask ? "checked" : ""}> by task</label>` : "";
-  return `<h4>${pin}Plots${bytask}${grp}${ord}</h4>${S.tag ? `<div class="tagbar">showing ${tagChip(S.tag, " ×")}</div>` : ""}${treeNav()}`;
-}
-
-// the Brief's list: the points in briefOrder, those nobody asked for under "Also found", then the asks still open
-function briefNav() {
-  const pin = `<button class="pin" data-min="navmin" title="${S.navmin ? "keep the list open" : "fold the list to the edge; it opens while the mouse is on it"}">${S.navmin ? "»" : "«"}</button>`;
-  const d = S.brief.date, ds = Object.keys(I.takeaways).filter(x => I.takeaways[x].length).sort(), i = ds.indexOf(d);
-  const pts = briefOrder(I.takeaways[d]), first = pts.findIndex(x => x.ask === null), open = (I.still_open || {})[d] || [];
-  const ext = x => x.link ? `<a href="${esc(x.link)}" target="_blank" rel="noopener">${md(x.t)}</a>` : md(x.t);
-  return `<h4>${pin}Brief · ${esc(sitName(d))}</h4><div class="briefnav"><a href="?">← the room</a>${i > 0 ? `<a href="?brief=${esc(ds[i - 1])}">‹ ${esc(sitName(ds[i - 1]))}</a>` : ""}${i < ds.length - 1 ? `<a href="?brief=${esc(ds[i + 1])}">${esc(sitName(ds[i + 1]))} ›</a>` : ""}</div>
-    <div class="tree">${pts.map((x, j) => (j === first ? `<div class="blabel">Also found</div>` : "") +
-      `<div class="leaf ${x.n === S.brief.n ? "on" : ""}" data-point="${x.n}"><span class="ttl">${x.n} · ${md(x.t)}</span></div>`).join("")}
-    ${open.length ? `<div class="blabel">Still open</div>${open.map(x => `<div class="bopen">${ext(x)}</div>`).join("")}` : ""}</div>`;
-}
-// the point above its exhibit: who asked, the text, the numbers no readout of that date gives, its other plots
-function briefHead(pt) {
-  const a = pt.ask, un = pt.unchecked || [];
-  const asked = a && a.t ? `<div class="asked">Asked: ${a.link ? `<a href="${esc(a.link)}" target="_blank" rel="noopener">${esc(a.t)}</a>` : esc(a.t)}</div>` : "";
-  const warn = un.length ? `<div class="about-warn">Not given by the readout: ${un.map(esc).join(", ")}</div>` : "";
-  // each at the option the brief names, beside the exhibit (another option of the exhibit's own plot too)
-  const also = pt.plots.slice(1).map(([pid, k], j) => P[pid] ? `<a href="?open=${esc(encodeURIComponent(pid))}" data-also="${j + 1}">${esc(P[pid].title)}${P[pid].files[k] && P[pid].axes.length ? ` (${esc(label(pid, parse(pid, k)))})` : ""}</a>` : "").filter(Boolean).join(" · ");
-  return `<div class="brief-head"><h3>${pt.n}. ${md(pt.t)}${warn ? ` <span class="badge outdated">numbers to check</span>` : ""}</h3>${asked}
-    ${pt.body.split(/\n\s*\n/).filter(x => x.trim()).map(x => `<p>${md(x)}</p>`).join("")}${warn}${also ? `<div class="also">Also: ${also}</div>` : ""}
-    ${owner() && pt.missing.length ? `<div class="hint">Not in the index: ${pt.missing.map(esc).join(", ")}</div>` : ""}</div>`;
-}
-// a point chosen: its exhibit as the one card, at the option the brief names; the address keeps the point
-function setPoint(n) {
-  S.brief.n = n;
-  const [pid, k] = briefPoint().plots[0] || [];
-  S.cards = P[pid] ? [newCard(pid, P[pid].files[k] ? parse(pid, k) : null)] : [];
-  S.focus = S.cards.length ? S.cards[0].id : null; S.replyTo = "plot";
-  history.replaceState(null, "", `?brief=${S.brief.date}&point=${n}`);
-  render();
-}
-
-function chatPane() {
-  const d = S.brief.date, ids = chatIds(T, d);
-  if (!S.chat || !S.chat.startsWith(`chat:${d}:`)) S.chat = ids[ids.length - 1] || `chat:${d}:1`;
-  const all = ids.includes(S.chat) ? ids : [...ids, S.chat], th = T[S.chat] || [];
-  const name = id => { const t = T[id] || [], q = t.find(c => c.k === "q"), a = t.filter(c => c.session).pop();
-    return `chat ${id.split(":").pop()} · ${q ? q.h.slice(0, 30) : "new"}${a ? " · " + a.session : ""}`; };
-  const pin = `<button class="pin" data-min="chatmin" title="${S.chatmin ? "keep the chat open" : "fold the chat to the edge"}">${S.chatmin ? "‹" : "›"}</button>`;
-  return `<h4>${pin}Chat · ${esc(sitName(d))}<select id="chatsel" title="this sitting's chats; the id after the last dot resumes one in a terminal: claude --resume <id>">${all.map(id =>
-      `<option value="${esc(id)}" ${id === S.chat ? "selected" : ""}>${esc(name(id))}</option>`).join("")}</select><button class="btn" id="chatnew" title="a new chat about this sitting">+ New</button></h4>
-    <div class="chatmsgs">${th.length ? th.map(c => cardHTML(c, true)).join("") : `<div class="hint">Ask anything about this sitting's brief, its answers or the plot on screen. Not saved to the Q&A.</div>`}</div>
-    <div class="askbar"><textarea id="cq" placeholder="Ask Claude…"></textarea><div class="askrow"><button class="btn pri" id="csend" title="Enter: queued behind any run in progress">Ask ⏎</button>${seg("model", [["opus", "Opus"], ["sonnet", "Sonnet"]])}${seg("effort", [["low", "low"], ["medium", "medium"], ["high", "high"]])}</div></div>`;
+  return `<h4>${pin}Plots${grp}${ord}</h4>${S.tag ? `<div class="tagbar">showing ${tagChip(S.tag, " ×")}</div>` : ""}${treeNav()}`;
 }
 
 /* ---------- render ---------- */
@@ -495,36 +504,33 @@ function pill() {
   const q = c.running > 1 || c.queued ? ` · ${c.running || 0} running, ${c.queued || 0} queued` : "";
   return `<span class="pill ${c.st}" id="pill" title="jump to the plot Claude is working on"><span class="lamp"></span>${txt}${q}${c.plot && c.st !== "idle" && P[c.plot] ? ` · <span style="color:var(--muted)">${esc(title(c.plot).slice(0, 28))}…</span>` : ""}</span>`;
 }
-const SCROLL = [".pane.nav", ".pane.side", ".cards", ".chatmsgs"];
-let CHATN = -1;  // the open chat's card count at the last draw: a new card scrolls the chat to its end  // kept across a redraw
+const SCROLL = [".pane.nav", ".pane.side", ".cards"];
 function render() {
-  const keep = ["q", "cq"].map(id => { const t = document.getElementById(id); return [id, t ? t.value : "", t && document.activeElement === t]; });
+  const keep = ["q"].map(id => { const t = document.getElementById(id); return [id, t ? t.value : "", t && document.activeElement === t]; });
   const at = SCROLL.map(s => { const el = document.querySelector(s); return el ? el.scrollTop : 0; });
   draw();
   SCROLL.forEach((s, i) => { const el = document.querySelector(s); if (el) el.scrollTop = at[i]; });
   keep.forEach(([id, v, f]) => { const t = document.getElementById(id); if (t && v) t.value = v; if (t && f) t.focus(); });
-  const cm = document.querySelector(".chatmsgs"), n = S.chat ? (T[S.chat] || []).length : -1;
-  if (cm && n !== CHATN) cm.scrollTop = cm.scrollHeight;
-  CHATN = n;
 }
 function draw() {
+  BELOW = below();
   document.documentElement.dataset.theme = S.theme;
   document.getElementById("viewbar").innerHTML = `<span>Show ${seg("kind", [["figure", "Figures"], ["table", "Tables"], ["all", "All"]])}</span>
     ${I.hosted ? "" : `<span>View as ${seg("viewer", [["owner", "Owner"], ["collab", "Collaborator"]])}</span>`}<span>${seg("theme", [["light", "Light"], ["dark", "Dark"]])}</span>
+    <span title="the details of the open plot: beside the cards, or under them (Auto: under them on an iPad or a narrow window)">Details ${seg("detail", [["auto", "Auto"], ["side", "Side"], ["below", "Below"]])}</span>
     <span class="spacer"></span><span>index read ${esc(I.read)}</span>`;
   document.getElementById("top").innerHTML = `<span class="brand">${esc(I.title)}<small>control room</small></span>
     <input class="filter" id="filter" placeholder="filter plots…" value="${esc(S.filter)}">${filterMenu()}<span class="spacer"></span>${pill()}`;
   document.getElementById("bannerslot").innerHTML = owner() || I.hosted ? "" : `<div class="banner">Collaborator preview: what collaborators would see once this is on the hosted site. No Claude, no Q&A, no script names.</div>`;
   const m = document.getElementById("main"), n = S.cards.length;
-  const chat = S.brief && boss();
-  m.className = [S.navmin ? "navmin" : "", S.sidemin ? "sidemin" : "", chat ? "haschat" : "", chat && S.chatmin ? "chatmin" : ""].join(" ");
-  m.style.setProperty("--navw", S.navw + "px"); m.style.setProperty("--sidew", S.sidew + "px"); m.style.setProperty("--chatw", S.chatw + "px");
+  const bl = below();
+  m.className = [S.navmin ? "navmin" : "", S.sidemin ? "sidemin" : "", bl ? "below" : ""].join(" ");
+  m.style.setProperty("--navw", S.navw + "px"); m.style.setProperty("--sidew", S.sidew + "px"); m.style.setProperty("--sideh", S.sideh + "px");
   // the cards fill the room column by column, two to a column: the second under the first, the third top right, the
   // fourth bottom right (11-12); a fifth would open a third column
-  m.innerHTML = `<div class="pane nav ${S.navmin ? "min" : ""}">${S.brief ? briefNav() : navPane()}</div><div class="grip l" data-grip="navw" title="drag to resize"></div>
-    <div class="room">${S.brief ? briefHead(briefPoint()) : ""}${n ? `<div class="cards" style="--rows:${n > 1 ? 2 : 1}">${S.cards.map(plotCard).join("")}</div>` : `<div class="empty">${S.brief ? "No plot for this point." : "Tick a plot in the tree to open it."}</div>`}</div>
-    ${chat ? `<div class="grip c" data-grip="chatw" title="drag to resize"></div><div class="pane chat ${S.chatmin ? "min" : ""}" ${S.chatmin ? 'data-min="chatmin" title="open the chat"' : ""}>${chatPane()}</div>` : ""}
-    <div class="grip r" data-grip="sidew" title="drag to resize"></div><aside class="pane side ${S.sidemin ? "min" : ""}">${sideHTML()}</aside>`;
+  m.innerHTML = `<div class="pane nav ${S.navmin ? "min" : ""}">${navPane()}</div><div class="grip l" data-grip="navw" title="drag to resize"></div>
+    <div class="room">${n ? `<div class="cards" style="--rows:${n > 1 ? 2 : 1}">${S.cards.map(plotCard).join("")}</div>` : `<div class="empty">Tick a plot in the tree to open it.</div>`}</div>
+    <div class="grip r" data-grip="${bl ? "sideh" : "sidew"}" title="drag to resize"></div><aside class="pane side ${S.sidemin ? "min" : ""}">${sideHTML()}</aside>`;
   document.querySelectorAll(".pv[data-pv]").forEach(pv => { const c = cardOf(pv.dataset.pv); if (c && c.z) zoomTo(pv, c.z); });
   fillTables(); fillSvgs();
 }
@@ -570,7 +576,7 @@ document.addEventListener("click", e => {
   if (go) { const pid = decodeURIComponent(go.dataset.goto), have = S.cards.find(c => c.pid === pid);
     if (P[pid]) { e.preventDefault(); if (have) { S.focus = have.id; render(); } else tick(pid, true); } return; }
   if (sh) { e.preventDefault(); navigator.clipboard.writeText(sh.href).then(() => { sh.textContent = "✓ copied"; setTimeout(() => { sh.textContent = "🔗"; }, 1500); }, () => window.open(sh.href, "_blank")); return; }
-  const t = e.target.closest("[data-set],[data-sel],[data-axis],[data-reply],[data-ok],[data-split],[data-older],[data-blink],[data-close],[data-archive],[data-issue],[data-ser],[data-tag],[data-min],[data-point],[data-also],#freset,#send,#sendnow,#pill,#csend,#chatnew");
+  const t = e.target.closest("[data-set],[data-sel],[data-axis],[data-reply],[data-ok],[data-split],[data-older],[data-blink],[data-close],[data-archive],[data-issue],[data-ser],[data-tag],[data-min],#freset,#send,#sendnow,#pill,#talk");
   if (!t) { const n = e.target.closest(".pc[data-node]"); if (n && S.focus !== n.dataset.node) { S.focus = n.dataset.node; S.replyTo = "plot"; render(); } return; }
   if (t.dataset.set) { const [k, v] = t.dataset.set.split("|"); S[k] = v; if (PERSIST.includes(k)) store.set(k, v); render(); }
   else if (t.dataset.axis) { const [id, a, v] = t.dataset.axis.split("|"); setAxis(cardOf(id), a, v); }
@@ -579,16 +585,11 @@ document.addEventListener("click", e => {
   else if (t.dataset.older) openOlder(cardOf(t.dataset.older));
   else if (t.dataset.blink) { const c = cardOf(t.dataset.blink); if (c.blink) { c.blink = false; render(); } else ready(olderOf(c).f).then(() => { c.blink = true; render(); }); }
   else if (t.dataset.close) { S.cards = S.cards.filter(c => c.id !== t.dataset.close); if (!cardOf(S.focus)) S.focus = S.cards.length ? S.cards[0].id : null; render(); }
-  else if (t.dataset.min) { const k = t.dataset.min; S[k] = !S[k]; store.set(k, S[k] ? "1" : "0");
-    if (k === "chatmin" && !S.chatmin && innerWidth < 1400) S.sidemin = true;  // a narrow screen: the chat takes the details' room
-    render(); }
+  else if (t.dataset.min) { const k = t.dataset.min; S[k] = !S[k]; store.set(k, S[k] ? "1" : "0"); render(); }
   else if (t.dataset.reply) { if (t.dataset.reply === "reset") S.replyTo = "plot";
     else { const [pid, id] = t.dataset.reply.split("§"), have = S.cards.find(c => c.pid === pid); if (have) S.focus = have.id; S.replyTo = id; S.open["qa:" + id] = true; }
     e.preventDefault();  // a button inside a question's summary must not fold it
     render(); const q = document.getElementById("q"); if (q) q.focus(); }
-  else if (t.dataset.point) setPoint(+t.dataset.point);
-  else if (t.dataset.also) { e.preventDefault(); const [pid, k] = briefPoint().plots[+t.dataset.also], have = S.cards.find(c => keyOf(c.pid, c.v) === k && c.pid === pid);
-    if (have) S.focus = have.id; else { const c = newCard(pid, P[pid].files[k] ? parse(pid, k) : null); S.cards.push(c); S.focus = c.id; } render(); }
   else if (t.dataset.tag) { S.tag = S.tag === t.dataset.tag ? "" : t.dataset.tag; render(); }
   else if (t.dataset.ser) { const [id, i] = t.dataset.ser.split("|"), c = cardOf(id), off = c.off || [], l = SVGS[fileOf(c).layers].labels[+i];
     c.off = off.includes(l) ? off.filter(x => x !== l) : [...off, l]; render(); }
@@ -598,41 +599,39 @@ document.addEventListener("click", e => {
   else if (t.id === "freset") { S.arch = S.old = false; FILTERS.forEach(([k]) => { S[k] = ""; }); store.set("ptype", ""); render(); }
   else if (t.dataset.ok && window.agent) { const [id, v] = t.dataset.ok.split("§"); window.agent.approve(id, v); }
   else if ((t.id === "send" || t.id === "sendnow") && window.agent) { const q = document.getElementById("q"); if (q && q.value.trim()) window.agent.ask(focused(), S.replyTo, q.value.trim(), t.id === "sendnow"); }
-  else if (t.id === "csend" && window.agent) { const q = document.getElementById("cq"); if (q && q.value.trim()) window.agent.chat(q.value.trim()); }
-  else if (t.id === "chatnew") { const ids = chatIds(T, S.brief.date); S.chat = `chat:${S.brief.date}:${ids.length ? +ids[ids.length - 1].split(":").pop() + 1 : 1}`; render(); }
   else if (t.id === "pill" && S.claude.plot && P[S.claude.plot]) only(S.claude.plot);
+  else if (t.id === "talk") talk(!VOICE.on);
 });
 document.addEventListener("toggle", e => { const d = e.target; if (d.dataset && d.dataset.open) { S.open[d.dataset.open] = d.open;
   if (d.dataset.open.startsWith("sec:")) store.set(d.dataset.open, d.open ? "1" : "0"); } }, true);
 document.addEventListener("change", e => {
   if (e.target.dataset.impsel) { const pid = e.target.dataset.impsel, level = e.target.value;  // on every member of a family
     post("api/importance", { ids: P[pid].members || [pid], level }).then(r => { if (r.ok) { P[pid].importance = level; render(); } }); }
-  if (e.target.id === "chatsel") { S.chat = e.target.value; render(); }
-  if (e.target.id === "bytask") { S.bytask = e.target.checked; store.set("bytask", S.bytask ? "1" : "0"); render(); }
-  if (e.target.id === "grp") { S.group = e.target.value; store.set("group2", S.group); render(); }
+  if (e.target.id === "grp") { S.group = e.target.value; store.set("group3", S.group); render(); }
   if (e.target.dataset.filt) { S[e.target.dataset.filt] = e.target.value; if (e.target.dataset.filt === "ptype") store.set("ptype", S.ptype); render(); }
   if (e.target.id === "farch") { S.arch = e.target.checked; render(); }
   if (e.target.id === "fold") { S.old = e.target.checked; render(); }
   if (e.target.id === "order") { S.order = e.target.value; store.set("order", S.order); render(); }
   if (e.target.dataset.tick) tick(e.target.dataset.tick, e.target.checked);
+  if (e.target.id === "readbox") setRead(e.target.dataset.pid, e.target.checked);
 });
 document.addEventListener("input", e => { if (e.target.id === "filter") { S.filter = e.target.value; const at = e.target.selectionStart; render();
   const f = document.getElementById("filter"); f.focus(); f.setSelectionRange(at, at); } });
 document.addEventListener("keydown", e => {
+  if (e.key === "Escape" && VOICE.on) { talk(false); return; }
   if (["TEXTAREA", "INPUT", "SELECT"].includes(e.target.tagName)) {
-    if (e.key === "Enter" && !e.shiftKey && ["q", "cq"].includes(e.target.id)) { e.preventDefault(); document.getElementById(e.target.id === "q" ? "send" : "csend").click(); } return; }
-  if (S.brief && ["j", "k"].includes(e.key) && !e.metaKey && !e.ctrlKey && !e.altKey) {  // the next or previous point
-    const o = briefOrder(I.takeaways[S.brief.date]), nx = o[o.findIndex(x => x.n === S.brief.n) + (e.key === "j" ? 1 : -1)];
-    if (nx) setPoint(nx.n); return; }
+    if (e.key === "Enter" && !e.shiftKey && e.target.id === "q") { e.preventDefault(); document.getElementById("send").click(); } return; }
   const c = focused(); if (!c || !P[c.pid].axes.length || !["ArrowLeft", "ArrowRight"].includes(e.key)) return;
   const p = P[c.pid], [a, vals] = p.axes[0], avail = vals.filter(v => p.files[keyOf(c.pid, { ...c.v, [a]: v })]);
   const i = avail.indexOf(c.v[a]); setAxis(c, a, avail[(i + (e.key === "ArrowRight" ? 1 : -1) + avail.length) % avail.length]);
 });
+let BELOW = null;  // Auto: a turn of the iPad or a narrower window moves the details
+window.addEventListener("resize", () => { if (I && below() !== BELOW) { BELOW = below(); render(); } });
 window.addEventListener("resize", () => document.querySelectorAll(".pv[data-pv]").forEach(pv => { const c = cardOf(pv.dataset.pv); if (c && c.z) zoomTo(pv, c.z); }));
 document.addEventListener("pointerdown", e => {  // a grip beside a side panel sets its width; kept per browser
   const g = e.target.dataset && e.target.dataset.grip; if (!g) return;
-  const m = document.getElementById("main"), x0 = e.clientX, w0 = S[g], dir = g === "navw" ? 1 : -1;
-  const move = ev => { S[g] = Math.max(180, Math.min(window.innerWidth * 0.6, w0 + dir * (ev.clientX - x0))); m.style.setProperty("--" + g, S[g] + "px"); };
+  const m = document.getElementById("main"), y = g === "sideh", x0 = y ? e.clientY : e.clientX, w0 = S[g], dir = g === "navw" ? 1 : -1;
+  const move = ev => { S[g] = Math.max(y ? 120 : 180, Math.min((y ? innerHeight : innerWidth) * (y ? 0.75 : 0.6), w0 + dir * ((y ? ev.clientY : ev.clientX) - x0))); m.style.setProperty("--" + g, S[g] + "px"); };
   const up = () => { removeEventListener("pointermove", move); removeEventListener("pointerup", up); store.set(g, Math.round(S[g])); };
   addEventListener("pointermove", move); addEventListener("pointerup", up); e.preventDefault();
 });
@@ -667,7 +666,7 @@ function upsert(pid, c) { c.pid = pid; const cs = T[pid] = T[pid] || []; const i
 function patch(c) {  // a card already on screen changes in place; a new card needs a full render
   const els = document.querySelectorAll(`[data-card="${CSS.escape(c.id)}"]`);
   if (!els.length) return false;
-  els.forEach(el => { el.outerHTML = cardHTML(c, String(c.pid).startsWith("chat:")); });  // a chat card stays bare
+  els.forEach(el => { el.outerHTML = cardHTML(c); });
   return true;
 }
 function repill() { const p = document.getElementById("pill"); if (p) p.outerHTML = pill(); }
@@ -675,36 +674,21 @@ window.agentStart = async () => {
   const d = await (await fetch("api/threads")).json();
   Object.entries(d.cards).forEach(([pid, cs]) => cs.forEach(c => upsert(pid, c)));
   Object.assign(S.claude, d.status);
-  S.chat = null;  // the chat column opens the sitting's newest chat, now that the threads are in
   render();
   const es = new EventSource("api/events");
   es.onmessage = m => {
     const ev = JSON.parse(m.data);
-    if (ev.t === "card") { upsert(ev.plot, ev.card); if (!patch(ev.card)) render(); }
+    if (ev.t === "card") { upsert(ev.plot, ev.card); if (!patch(ev.card)) render(); heard(ev.plot, ev.card); }
     if (ev.t === "status") { const was = S.claude.st; Object.assign(S.claude, ev); if ((was === "idle") !== (ev.st === "idle") || ev.st === "done") render(); else repill(); }
   };
   setInterval(() => { if (!["idle", "done"].includes(S.claude.st)) { repill(); Object.values(T).flat().filter(c => c.live).forEach(patch); } }, 1000);
 };
 window.agent = {
   ask(c, parent, text, now) {
-    const tid = briefTid(S.brief, ROLE, c && c.pid), f = c && fileOf(c);
-    if (tid && tid.startsWith("sit:")) {  // the Brief: the sitting prompt (agent.py), about this point and what is on screen
-      const pt = briefPoint(), d = S.brief.date;
-      post("api/ask", { plot: tid, parent, text, now, model: S.model, effort: S.effort, ctx: { title: `${sitName(d)} · ${pt.n}. ${pt.t}`,
-        variant: `point ${pt.n}: ${pt.t}` + (c ? `; on screen: ${P[c.pid].title} (${f.path})` : ""), path: `docs/runs/takeaways_${d}.md`, script: `docs/runs/readout_${d}_*.md` } });
-      document.getElementById("q").value = ""; S.replyTo = "plot"; return;
-    }
-    const pid = c.pid;
+    const pid = c.pid, f = fileOf(c);
     post("api/ask", { plot: pid, parent, text, now, model: S.model, effort: S.effort, ctx: { title: P[pid].title, variant: label(pid, c.v), path: f.path, script: P[pid].script,
       caption: f.caption_txt ? f.path.replace(/\.[^.]+$/, ".txt") : "" } });
     document.getElementById("q").value = ""; S.replyTo = "plot";
-  },
-  chat(text) {  // the Brief's chat: what is on screen goes with every message; it always queues (agent.py)
-    const c = focused(), pt = briefPoint(), d = S.brief.date, f = c && fileOf(c);
-    post("api/ask", { plot: S.chat, parent: chatParent(T[S.chat] || []), text, model: S.model, effort: S.effort, ctx: { title: sitName(d),
-      variant: `point ${pt.n}: ${pt.t}` + (c ? `; plot: ${P[c.pid].title} (${label(c.pid, c.v)}; ${f.path})` : "; no plot open"),
-      path: `docs/runs/takeaways_${d}.md`, script: `docs/runs/readout_${d}_*.md` } });
-    document.getElementById("cq").value = "";
   },
   approve(id, v) {
     const el = document.querySelector(`[data-card="${CSS.escape(id)}"]`), msg = el && el.querySelector("textarea.msg");
@@ -722,12 +706,11 @@ window.agent = {
   // the room opens empty, nothing ticked, only the newest sitting unfolded (10-21)
   // the hosted copy (dashboard.py hosted()): the collaborator's view, by read date (it has no scripts); its Claude, when
   // the site forwards to the room, is probed after the first render, so a stuck server never holds the dashboard
-  if (I.hosted) Object.assign(S, { viewer: "collab", group: "read" });
-  else await hello();
+  if (I.hosted) Object.assign(S, { viewer: "collab", group: S.group === "script" ? "meeting" : S.group });
+  else { await hello(); await loadReadmarks(); }
   // ?open=<plot id>&open=<plot id> opens those cards, for a link that shows a plot (the demo site's); without it the room opens empty
   S.cards = new URLSearchParams(location.search).getAll("open").filter(pid => P[pid]).map(pid => newCard(pid));
-  S.brief = briefOf(location.search, I.takeaways);  // ?brief=<read date>: that sitting's Brief, else the room as ever
-  if (S.brief) setPoint(S.brief.n); else render();
-  if (I.hosted) await hello().then(async () => { if (CLAUDE) await freshMarks(); if (CLAUDE || OFFLINE) render(); });
+  render();
+  if (I.hosted) await hello().then(async () => { if (CLAUDE) { await freshMarks(); await loadReadmarks(); } if (CLAUDE || OFFLINE) render(); });
   if (CLAUDE && window.agentStart) window.agentStart();
 })();
