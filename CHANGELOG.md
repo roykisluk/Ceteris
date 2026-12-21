@@ -11,6 +11,8 @@ One line for each change that asks a project to do something. Fetch updates with
 - The tree is by meeting by default (`.room/tasks.tsv`); the "by task" box is gone. To do: nothing.
 - A Read box greys plots out in the tree; under `--claude` the owner's marks go to `.room/readmarks.tsv`. To do: commit it
   or add it to `.gitignore`, as you like.
+- 🎙 Talk moved to the top bar: a spoken conversation about the plot in focus, short answers read aloud, follow-ups kept
+  per plot. Safari: the first Talk no longer stops before listening. To do: nothing.
 
 ## 2026-11-27
 - The scripts behind `out/<run>/RELEASE/` figures are looked for in `code/results/` unless `.room/config.toml` sets

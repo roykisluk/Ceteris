@@ -363,50 +363,66 @@ function askBar() {
   const to = (thread(pid).find(q => q.id === S.replyTo) || {}).h, about = P[pid].title;
   return `<div class="askbar"><div class="ctx">${to ? `<span>Follow-up to <b>${esc(to)}</b></span><button class="btn" data-reply="reset">cancel</button>` : `<span>Asking about <b>${esc(about)}</b></span>`}</div>
     <textarea id="q" placeholder="${to ? "Your follow-up…" : "Ask Claude about this plot…"}"></textarea>
-    <div class="askrow"><button class="btn pri" id="send" title="Enter: queued behind any run in progress">Ask ⏎</button>${boss() ? `<button class="btn" id="sendnow" title="start at once, beside any run in progress">Ask now</button>` : ""}${talkBtn()}${seg("model", [["opus", "Opus"], ["sonnet", "Sonnet"]])}${seg("effort", [["low", "low"], ["medium", "medium"], ["high", "high"]])}<span class="hint">${boss() ? "full agent · edits need your OK" : "reads only: the site's files and the analysis code"}</span></div></div>`;
+    <div class="askrow"><button class="btn pri" id="send" title="Enter: queued behind any run in progress">Ask ⏎</button>${boss() ? `<button class="btn" id="sendnow" title="start at once, beside any run in progress">Ask now</button>` : ""}${seg("model", [["opus", "Opus"], ["sonnet", "Sonnet"]])}${seg("effort", [["low", "low"], ["medium", "medium"], ["high", "high"]])}<span class="hint">${boss() ? "full agent · edits need your OK" : "reads only: the site's files and the analysis code"}</span></div></div>`;
 }
 
-/* ---------- talking with Claude (12-21): 🎙 Talk in the ask bar turns the browser's own speech tools into a call. It
-   listens (the browser's speech recognition: Safari and Chrome have it, Firefox does not), sends what was said when
-   you stop talking, reads the answer aloud when it is done, then listens again. Talk again (or Esc) ends the call.
-   The words go to Claude as a typed question would; nothing is recorded. ---------- */
+/* ---------- talking with Claude (12-21): 🎙 Talk in the top bar is a spoken conversation about the plot in focus, as
+   with a colleague across the table. It listens (the browser's own speech recognition: Safari and Google Chrome have
+   it, Firefox and most other Chromium browsers do not), sends what was said when you stop talking, and reads the
+   answer aloud, then listens again. Each question follows up the last spoken answer about that plot, so Claude keeps
+   the thread; switch plots and it starts a new one there. The question goes with ctx.voice, so the answer comes short
+   and spoken (agent.py VOICE_NOTE). Talk again, or Esc, ends it. ---------- */
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-const VOICE = { on: false, st: "", rec: null, said: new Set() };
-const spoken = s => String(s || "").replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").replace(/[`*_#>|]/g, " ").replace(/\s+/g, " ").trim();
-function voiceSet(st) { VOICE.st = st; const b = document.getElementById("talk"); if (b) b.outerHTML = talkBtn(); }
+const VOICE = { on: false, st: "", rec: null, said: new Set(), wait: null, last: {}, text: "" };
+const spoken = s => String(s || "").replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").replace(/^#+ .*$/gm, "").replace(/[`*_#>|]/g, " ").replace(/\s+/g, " ").trim();
+function voiceSet(st, text) {
+  VOICE.st = st; if (text !== undefined) VOICE.text = text;
+  const b = document.getElementById("talkbox"); if (b) b.outerHTML = talkBtn();
+}
 function listen() {
-  if (!SR || !VOICE.on || VOICE.st === "listening" || speechSynthesis.speaking) return;
+  if (!SR || !VOICE.on || VOICE.st === "listening") return;
   const r = VOICE.rec = new SR(); let text = "";
   r.lang = navigator.language || "en-US"; r.interimResults = true; r.continuous = false;
-  r.onresult = e => { text = [...e.results].map(x => x[0].transcript).join(""); const q = document.getElementById("q"); if (q) q.value = text; };
-  r.onerror = e => { if (["not-allowed", "service-not-allowed"].includes(e.error)) { VOICE.on = false; voiceSet("refused"); }
-    else if (["network", "audio-capture"].includes(e.error)) { VOICE.on = false; voiceSet(e.error === "network" ? "nospeech" : "nomic"); } };
-  r.onend = () => { if (VOICE.st === "listening") voiceSet(VOICE.on ? "waiting" : "");
-    if (VOICE.on && text.trim()) { const b = document.getElementById("send"); if (b) b.click(); } else if (VOICE.on) setTimeout(listen, 300); };
-  try { r.start(); voiceSet("listening"); } catch (e) { voiceSet(""); }
+  r.onresult = e => { text = [...e.results].map(x => x[0].transcript).join(""); voiceSet("listening", text); };
+  r.onerror = e => { const why = { "not-allowed": "refused", "service-not-allowed": "noservice", network: "nospeech", "audio-capture": "nomic" }[e.error];
+    if (why) { VOICE.on = false; voiceSet(why, ""); } };
+  r.onend = () => {
+    if (!VOICE.on) return;
+    if (text.trim()) send(text.trim()); else { voiceSet("", ""); setTimeout(listen, 300); }  // silence: listen again
+  };
+  try { r.start(); voiceSet("listening", ""); } catch (e) { voiceSet("", ""); }
 }
-function speak(text) {
+function send(text) {
+  const c = focused();
+  if (!c || !window.agent) { say("Open a plot first, then ask me about it."); return; }
+  const last = VOICE.last[c.pid], parent = last && thread(c.pid).some(x => x.id === last) ? last : "plot";
+  voiceSet("waiting", text);
+  window.agent.ask(c, parent, text, false, { voice: true }).then(r => { VOICE.wait = r && r.id; }, () => say("The question did not reach the room."));
+}
+function say(text, after = listen) {
   speechSynthesis.cancel();
   const u = new SpeechSynthesisUtterance(spoken(text)); u.lang = navigator.language || "en-US";
-  u.onend = () => { voiceSet(VOICE.on ? "waiting" : ""); listen(); };
+  u.onend = u.onerror = () => { if (VOICE.st === "speaking") voiceSet("", ""); if (VOICE.on) after(); };
   voiceSet("speaking"); speechSynthesis.speak(u);
 }
 function talk(on) {
   if (on && !SR) { voiceSet("none"); return; }  // the button shows anyway, so it can say why nothing happens
   VOICE.on = on;
-  if (!on) { try { VOICE.rec && VOICE.rec.abort(); } catch (e) {} speechSynthesis.cancel(); voiceSet(""); return; }
-  speechSynthesis.speak(new SpeechSynthesisUtterance(""));  // a tap lets this page speak later (Safari asks for one)
+  if (!on) { try { VOICE.rec && VOICE.rec.abort(); } catch (e) {} speechSynthesis.cancel(); VOICE.wait = null; voiceSet("", ""); return; }
+  const u = new SpeechSynthesisUtterance(" "); u.volume = 0; speechSynthesis.speak(u);  // a tap lets the page speak later (Safari)
   listen();
 }
-// a finished answer in the plot on screen, while talking: read aloud once
+// the answer to the spoken question, once finished: read aloud, and the next question follows it up
 function heard(pid, c) {
-  const f = focused();
-  if (!VOICE.on || c.k !== "a" || c.live || VOICE.said.has(c.id) || !f || f.pid !== pid) return;
-  VOICE.said.add(c.id); speak([c.h, c.b].filter(Boolean).join(". "));
+  if (!VOICE.on || c.k !== "a" || c.live || c.id !== VOICE.wait || VOICE.said.has(c.id)) return;
+  VOICE.said.add(c.id); VOICE.last[pid] = c.id; VOICE.wait = null;
+  say(c.b || c.h || "I have no answer.");
 }
-const talkBtn = () => `<button class="btn ${VOICE.on ? "on" : ""}" id="talk" title="${VOICE.on ? "end the call" : "talk with Claude: it listens, answers aloud, and listens again"}">${
-  { listening: "🎙 Listening…", speaking: "🔊 Speaking…", waiting: "🎙 Waiting for Claude…", refused: "🎙 Microphone refused",
-    none: "🎙 This browser can't listen: try Safari or Chrome", nospeech: "🎙 This browser's speech service is off: try Safari or Chrome", nomic: "🎙 No microphone found" }[VOICE.st] || (VOICE.on ? "🎙 On a call" : "🎙 Talk")}</button>`;
+const talkBtn = () => { if (!asks()) return "";
+  const lab = { listening: "🎙 Listening…", speaking: "🔊 Speaking…", waiting: "🎙 Thinking…", refused: "🎙 Microphone refused",
+    noservice: "🎙 Speech is off: turn on Dictation in System Settings › Keyboard", none: "🎙 This browser can't listen: try Safari or Chrome",
+    nospeech: "🎙 This browser's speech service is off: try Safari or Chrome", nomic: "🎙 No microphone found" }[VOICE.st] || (VOICE.on ? "🎙 On a call" : "🎙 Talk");
+  return `<span id="talkbox" class="talkbox"><button class="btn ${VOICE.on ? "on" : ""}" id="talk" title="${VOICE.on ? "end the conversation (Esc)" : "talk with Claude about the plot in focus: it answers aloud and listens again"}">${lab}</button>${VOICE.on && VOICE.text ? `<span class="heard">“${esc(VOICE.text.slice(-90))}”</span>` : ""}</span>`; };
 
 /* ---------- the cards: a grid that fits the room; the wheel zooms the plot under the mouse ---------- */
 function plotCard(c) {
@@ -523,7 +539,7 @@ function draw() {
     <span title="the details of the open plot: beside the cards, or under them (Auto: under them on an iPad or a narrow window)">Details ${seg("detail", [["auto", "Auto"], ["side", "Side"], ["below", "Below"]])}</span>
     <span class="spacer"></span><span>index read ${esc(I.read)}</span>`;
   document.getElementById("top").innerHTML = `<span class="brand">${esc(I.title)}<small>control room</small></span>
-    <input class="filter" id="filter" placeholder="filter plots…" value="${esc(S.filter)}">${filterMenu()}<span class="spacer"></span>${pill()}`;
+    <input class="filter" id="filter" placeholder="filter plots…" value="${esc(S.filter)}">${filterMenu()}<span class="spacer"></span>${talkBtn()}${pill()}`;
   document.getElementById("bannerslot").innerHTML = owner() || I.hosted ? "" : `<div class="banner">Collaborator preview: what collaborators would see once this is on the hosted site. No Claude, no Q&A, no script names.</div>`;
   const m = document.getElementById("main"), n = S.cards.length;
   const bl = below();
@@ -687,11 +703,12 @@ window.agentStart = async () => {
   setInterval(() => { if (!["idle", "done"].includes(S.claude.st)) { repill(); Object.values(T).flat().filter(c => c.live).forEach(patch); } }, 1000);
 };
 window.agent = {
-  ask(c, parent, text, now) {
+  ask(c, parent, text, now, extra = {}) {
     const pid = c.pid, f = fileOf(c);
-    post("api/ask", { plot: pid, parent, text, now, model: S.model, effort: S.effort, ctx: { title: P[pid].title, variant: label(pid, c.v), path: f.path, script: P[pid].script,
-      caption: f.caption_txt ? f.path.replace(/\.[^.]+$/, ".txt") : "" } });
-    document.getElementById("q").value = ""; S.replyTo = "plot";
+    const sent = post("api/ask", { plot: pid, parent, text, now, model: S.model, effort: S.effort, ctx: { title: P[pid].title, variant: label(pid, c.v), path: f.path, script: P[pid].script,
+      caption: f.caption_txt ? f.path.replace(/\.[^.]+$/, ".txt") : "", ...extra } });
+    if (!extra.voice) { const q = document.getElementById("q"); if (q) q.value = ""; S.replyTo = "plot"; }
+    return sent;
   },
   approve(id, v) {
     const el = document.querySelector(`[data-card="${CSS.escape(id)}"]`), msg = el && el.querySelector("textarea.msg");

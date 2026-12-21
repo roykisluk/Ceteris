@@ -251,4 +251,6 @@ main.below > .pane.side.min > .side-body { display:none; }
 .qmc-l:first-child, .qmc-st + .qmc-l { margin-top:0; }
 .qmc p { margin:2px 0 0; } .qmc-q { font-weight:600; } .qmc-c { font-weight:600; color:var(--accent); }
 .qmc-m { margin:2px 0 0; padding-left:18px; } .qmc-m li { margin:1px 0; }
-.askrow .btn.on { border-color:var(--accent); color:var(--accent); }
+.talkbox { display:inline-flex; align-items:center; gap:8px; min-width:0; margin-right:8px; }
+.talkbox .btn.on { border-color:var(--accent); color:var(--accent); }
+.talkbox .heard { color:var(--muted); font-size:12px; font-style:italic; max-width:28rem; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }

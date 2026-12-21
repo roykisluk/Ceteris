@@ -77,9 +77,11 @@ edit of a script counts as a change.
 - **Details** (in the top bar): Side puts a plot's details beside the cards, Below puts them under the cards (a grip sets
   their height), and Auto picks Below on a touch screen under 1400 px wide, such as an iPad either way up, or in any
   window under 1100 px.
-- **🎙 Talk** (in the Claude panel): a spoken conversation. The browser listens, sends what you said when you stop
-  talking, reads the answer aloud and listens again; Talk again, or Esc, ends it. It uses the browser's own speech
-  tools: Safari and Chrome have them; in a browser without them (Firefox, and some Chromium-based ones) the button says so.
+- **🎙 Talk** (top bar, on every page of the room): a spoken conversation with Claude about the plot in focus, like
+  talking it over with a colleague. The browser listens, sends what you said when you stop talking, reads the short
+  answer aloud and listens again; each new question follows on from the last one about the same plot. Talk again, or
+  Esc, ends it. It uses the browser's own speech tools: Safari and Chrome have them (Safari also needs Dictation on in
+  System Settings › Keyboard); in a browser without them (Firefox, and some Chromium-based ones) the button says so.
 
 ## Publishing (optional)
 `--export DIR` writes the room as static files that any static host can serve. The built-in recipe is Cloudflare Pages
