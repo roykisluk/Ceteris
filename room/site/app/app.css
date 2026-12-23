@@ -94,7 +94,7 @@ main > .grip.r { grid-column:4; grid-row:1; } main > .side { grid-column:5; grid
 .tree details { margin-left:4px; }
 .tree summary { list-style:none; cursor:pointer; padding:3px 6px; border-radius:6px; display:flex; align-items:center; gap:6px; }
 .tree summary::-webkit-details-marker { display:none; }
-.tree summary::before { content:"▸"; color:var(--muted); font-size:10px; width:10px; }
+.tree summary::before { content:"▸"; color:var(--muted); font-size:13px; width:11px; flex:none; }
 .tree details[open] > summary::before { content:"▾"; }
 .tree summary:hover, .leaf:hover { background:var(--panel2); }
 .tree .grp > summary { font-weight:600; }
@@ -254,3 +254,25 @@ main.below > .pane.side.min > .side-body { display:none; }
 .talkbox { display:inline-flex; align-items:center; gap:8px; min-width:0; margin-right:8px; }
 .talkbox .btn.on { border-color:var(--accent); color:var(--accent); }
 .talkbox .heard { color:var(--muted); font-size:12px; font-style:italic; max-width:28rem; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+/* a bundle: the plots of one tag in one row, a picture of four of them on a stack */
+.thumb.none { display:grid; place-items:center; font-size:8px; color:#5d6878; }
+.tree details.bun { margin-left:0; }
+.bun > summary { align-items:center; padding:4px 6px 4px 4px; color:var(--text); }
+.bun.on > summary { background:var(--chipOn); }
+.mosaic { flex:none; display:grid; grid-template-columns:1fr 1fr; grid-template-rows:1fr 1fr; gap:1px; width:72px; height:54px; padding:1px; margin:0 5px 5px 0; background:var(--line);
+  border:1px solid hsl(var(--h) 45% 60%); border-radius:4px; box-shadow:2px 2px 0 var(--panel), 3px 3px 0 hsl(var(--h) 45% 60%), 5px 5px 0 var(--panel), 6px 6px 0 hsl(var(--h) 45% 60%); }
+.mosaic .thumb { width:100%; height:100%; min-width:0; min-height:0; object-fit:cover; background:var(--img); border:0; border-radius:0; }
+.mosaic .thumb:first-child:nth-last-child(2), .mosaic .thumb:first-child:nth-last-child(2) + .thumb { grid-row:1 / -1; } .mosaic .thumb:nth-child(3):last-child { grid-column:1 / -1; }
+.bun .lb { flex:1; min-width:0; } .bun > summary .ttl { display:block; white-space:normal; font-weight:600; }
+.bun .lm { display:flex; flex-wrap:wrap; gap:3px 4px; margin-top:2px; }
+.bun > summary .ttl:hover { color:var(--accent); } .mosaic:hover { border-color:var(--accent); }
+.bun.seen > summary :is(.mosaic, .lb) { opacity:.45; }
+@container (max-width:230px) { .mosaic { width:44px; height:34px; } }
+.crumb { display:flex; align-items:center; gap:8px; padding:8px 12px 0; color:var(--muted); font-size:12px; } .crumb b { color:var(--text); font-size:14px; }
+.sheet { flex:1; min-height:0; overflow:auto; display:grid; grid-template-columns:repeat(auto-fill, minmax(230px, 1fr)); align-content:start; gap:12px; padding:12px; }
+.tile { position:relative; background:var(--panel); border:1px solid var(--line); border-radius:10px; }
+.tile:hover { border-color:var(--accent); } .tile.on { outline:2px solid var(--accent); }
+.tile button { display:block; width:100%; background:none; border:0; padding:8px 8px 32px; text-align:left; }
+.tile .thumb { display:grid; width:100%; aspect-ratio:4/3; object-fit:contain; background:var(--img); border-radius:6px; margin-bottom:6px; }
+.tile label { position:absolute; left:8px; bottom:7px; display:flex; align-items:center; gap:5px; font-size:11.5px; color:var(--muted); cursor:pointer; } .tile input { margin:0; }
+.tile.seen :is(.thumb, button > span) { opacity:.5; }

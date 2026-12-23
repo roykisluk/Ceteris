@@ -1526,11 +1526,11 @@ def spec_of(path):
 DPI = 400  # a ~1200 px wide card on a 2x screen needs ~2400 px; also in img_url, so a new dpi is a new URL
 
 
-def pdf_png(p, plain=False):
+def pdf_png(p, plain=False, small=False):
     """Page 1 of a PDF as PNG bytes, the equation page unless `plain`; rendered in a temporary folder, so nothing is
-    written to the repo."""
+    written to the repo. `small`: 640 px on its long side, for the tree and the bundles (th/ in place of png/)."""
     p = os.path.join(ROOT, os.path.relpath(p, ROOT) if plain else eq_of(os.path.relpath(p, ROOT)))
-    key = (p, os.path.getmtime(p), DPI)  # the dpi in the key drops images cached at an older one
+    key = (p, os.path.getmtime(p), "small" if small else DPI)  # the dpi in the key drops images cached at an older one
     if key not in PNG:
         disk = os.path.join(PNG_DIR, hashlib.md5(repr(key).encode()).hexdigest() + ".png")
         if not os.path.isfile(disk):
@@ -1539,7 +1539,7 @@ def pdf_png(p, plain=False):
                 raise SystemExit(1)
             os.makedirs(PNG_DIR, exist_ok=True)
             with tempfile.TemporaryDirectory(dir=PNG_DIR) as t:  # same disk, so the move is atomic
-                subprocess.run(["pdftoppm", "-png", "-r", str(key[2]), "-singlefile", p, os.path.join(t, "x")], check=True)
+                subprocess.run(["pdftoppm", "-png", *(["-scale-to", "640"] if small else ["-r", str(DPI)]), "-singlefile", p, os.path.join(t, "x")], check=True)
                 os.replace(os.path.join(t, "x.png"), disk)
         with open(disk, "rb") as fh:
             PNG[key] = fh.read()
@@ -1776,6 +1776,8 @@ def export(out):
         shutil.copy2(os.path.join(APP, f), os.path.join(out, "app"))
     for f in ("favicon.ico", "apple-touch-icon.png"):
         shutil.copy2(icon(f), out)
+    small = {main_file(p)["path"] for p in ix["plots"].values()} | {  # the picture the tree shows: a plot's main file, or
+        ix["plots"][pid]["files"][k]["path"] for x in ix["findings"] for pid, k in x["plots"]}  # the one its finding does
     for path in sorted(paths):
         src = os.path.join(ROOT, path)
         if not os.path.isfile(src):
@@ -1788,6 +1790,10 @@ def export(out):
             plain = spec_of(path) is not None
             with open(os.path.join(out, "png", path + (".plain.png" if plain else ".png")), "wb") as fh:
                 fh.write(pdf_png(src, plain))
+            if path in small:
+                os.makedirs(os.path.join(out, "th", os.path.dirname(path)), exist_ok=True)
+                with open(os.path.join(out, "th", path + (".plain.png" if plain else ".png")), "wb") as fh:
+                    fh.write(pdf_png(src, plain, small=True))
     rough = sorted(pid for pid, p in ix["plots"].items()  # a file or column name, or a title that is only the file name
                    if INTERNAL.search(p["title"]) or p["title"] == full["plots"][pid].get("name"))
     undef = sorted({n for p in ix["plots"].values() for f in p["files"].values() for n in variables(f["path"], undefined=True)})
@@ -2199,13 +2205,15 @@ class Handler(BaseHTTPRequestHandler):  # GET, plus POST for the Claude panel un
             if name in os.listdir(APP):  # only files listed in room/site/app/, so no path tricks
                 with open(os.path.join(APP, name), "rb") as fh:
                     return self.send(200, fh.read(), mimetypes.guess_type(name)[0] or "application/octet-stream")
+        small = path.startswith("/th/")  # the small rendering of the same page
+        path = "/png/" + path[4:] if small else path
         plain = path.startswith("/png/") and path.endswith(".pdf.plain.png")  # img_url(plain=True): no equation
         png = (".plain.png" if plain else ".png") if path.startswith("/png/") else ""
         rest = unquote(path.split("/", 2)[2]) if path.startswith(("/f/out/", "/png/out/")) else ""
         if rest and RESULTS_FIG.match(rest.removesuffix(png)):
             p = os.path.join(ROOT, rest.removesuffix(png))
             if os.path.isfile(p):  # a results page (results()): the pattern allows one run folder and one file name
-                return self.send(200, pdf_png(p, plain), "image/png") if png and p.endswith(".pdf") else \
+                return self.send(200, pdf_png(p, plain, small), "image/png") if png and p.endswith(".pdf") else \
                     self.send(200, open(p, "rb").read(), mimetypes.guess_type(p)[0] or "application/octet-stream")
         parts = path.split("/")  # /f|png/<dir>/<name>: dir must be one of DIRS, name a listed file in it
         if len(parts) == 4 and parts[1] in ("f", "png") and parts[2] in DIRS:
@@ -2214,7 +2222,7 @@ class Handler(BaseHTTPRequestHandler):  # GET, plus POST for the Claude panel un
                 name = name.removesuffix(png)
                 p = os.path.join(ROOT, d, name)
                 if name in ls(d) and os.path.isfile(p):
-                    return self.send(200, pdf_png(p, plain), "image/png")
+                    return self.send(200, pdf_png(p, plain, small), "image/png")
             p = os.path.join(ROOT, d, name)
             if not name.startswith(".") and name in ls(d) and os.path.isfile(p):
                 if parts[1] == "png":  # png/<dir>/<x.pdf>.png

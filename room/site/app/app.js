@@ -476,11 +476,18 @@ setInterval(() => { BLINK = !BLINK; S.cards.filter(c => c.blink).forEach(c => {
 const HUES = [210, 25, 140, 285, 350, 48, 175, 95];
 const hue = t => HUES[[...t].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 9973, 7) % HUES.length];
 const tagChip = (t, x = "") => `<span class="tag ${S.tag === t ? "on" : ""}" style="--h:${hue(t)}" data-tag="${esc(t)}" title="${S.tag === t ? "show every plot" : "show only " + esc(t)}">${esc(t)}${x}</span>`;
-const tagsHTML = pid => (P[pid].tags || []).map(t => tagChip(t)).join("");
-// a small picture of the plot's main file on its row, and that picture large beside the tree while the row is hovered
-// (10-20); ponytail: the thumb loads the card's full-size PNG, a smaller rendering if the tree gets slow
+const tagsHTML = (pid, but) => (P[pid].tags || []).filter(t => t !== but).map(t => tagChip(t)).join("");  // but: the bundle it sits in
+// a small picture of the plot's main file on its row (th/: dashboard.py's 640 px rendering of a PDF page, else the
+// picture itself), and the full one large beside the tree while the row is hovered (10-20)
 const imgOf = pid => { const f = P[pid].files[keyOf(pid, DEF[pid] || best(pid))]; return f && f.img; };
-const thumb = pid => imgOf(pid) ? `<img class="thumb" src="${esc(imgOf(pid))}" alt="" loading="lazy">` : "";
+const thumb = pid => { const u = imgOf(pid); return u ? `<img class="thumb" src="${esc(u.replace(/^png\//, "th/"))}" data-full="${esc(u)}" alt="" loading="lazy">` : `<span class="thumb none">${P[pid].kind === "table" ? "table" : "no picture"}</span>`; };
+document.addEventListener("error", e => { const t = e.target; if (t.dataset && t.dataset.full && !t.src.endsWith(t.dataset.full)) t.src = t.dataset.full; }, true);  // a copy exported without this small one
+// Bundles (12-23): in a group, the plots that share a tag fold into one row with a picture of four of them. The tag most
+// of the group's plots carry goes first; a plot is in one bundle only; a tag on a single plot makes none. Off while a tag
+// or a word is searched for, and by script. On one line: tools/bundle-test.mjs cuts it out by its first words
+const bundlesOf = (pids, tagsOf) => { const out = {}, left = new Set(pids); for (;;) { const n = {}; left.forEach(p => new Set(tagsOf(p)).forEach(t => { n[t] = (n[t] || 0) + 1; })); const t = Object.keys(n).sort((a, b) => n[b] - n[a] || a.localeCompare(b))[0]; if (!t || n[t] < 2) break; const b = { tag: t, plots: pids.filter(p => left.has(p) && tagsOf(p).includes(t)) }; b.plots.forEach(p => { out[p] = b; left.delete(p); }); } return pids.filter(p => !out[p] || out[p].plots[0] === p).map(p => out[p] || p); };
+const BUN = {};  // the bundles on screen, by their key in the tree
+const mosaic = (ps, x = "") => `<span class="mosaic" ${x}>${ps.slice(0, 4).map(thumb).join("")}</span>`;
 // the owner's importance mark (10-21): in the Claude room a select on the card head and the panel (11-15); the tree shows it plain
 const impHTML = (pid, edit = false) => edit && boss() ? `<select class="badge imp" data-impsel="${esc(pid)}" title="importance to its task">${["", "!", "!!", "!!!"].map(m => `<option value="${m}" ${(P[pid].importance || "") === m ? "selected" : ""}>${m || "–"}</option>`).join("")}</select>` :
   P[pid].importance ? `<span class="badge imp" title="importance to its task">${P[pid].importance}</span>` : "";
@@ -494,15 +501,19 @@ const newest = g => g.plots.filter(pid => P[pid] && shown(pid)).reduce((m, pid) 
 function treeNav() {
   const f = focused();
   const gs = groupsNow();
+  Object.keys(BUN).forEach(k => delete BUN[k]);
   if (S.order === "date") gs.sort((a, b) => newest(b).localeCompare(newest(a)));
   return `<div class="tree">` + gs.map(g => {
     const ps = sorted(g.plots.filter(pid => P[pid] && shown(pid))); if (!ps.length) return "";
     const open = S.open["g:" + g.id] ?? (!g.closed || ps.some(isOpen));
     // the name on a line of its own, its tags and counts under it, so a narrow tree never squeezes it (11-12)
-    const leaves = qs => qs.map(pid => { const m = tagsHTML(pid) + badges(pid);
-      return `<div class="leaf ${f && f.pid === pid ? "on" : ""} ${P[pid].archived ? "arch" : ""} ${isRead(pid) ? "seen" : ""}"><input type="checkbox" data-tick="${esc(pid)}" ${isOpen(pid) ? "checked" : ""} title="show beside the open cards">${thumb(pid)}<div class="lb"><span class="ttl" data-sel="${esc(pid)}" title="${esc(title(pid))}">${esc(title(pid))}</span>${m ? `<div class="lm">${m}</div>` : ""}</div></div>`; }).join("");
+    const leaf = (pid, but) => { const m = tagsHTML(pid, but) + badges(pid);
+      return `<div class="leaf ${f && f.pid === pid ? "on" : ""} ${P[pid].archived ? "arch" : ""} ${isRead(pid) ? "seen" : ""}"><input type="checkbox" data-tick="${esc(pid)}" ${isOpen(pid) ? "checked" : ""} title="show beside the open cards">${thumb(pid)}<div class="lb"><span class="ttl" data-sel="${esc(pid)}" title="${esc(title(pid))}">${esc(title(pid))}</span>${m ? `<div class="lm">${m}</div>` : ""}</div></div>`; };
+    const leaves = (qs, at) => S.tag || S.filter || S.group === "script" ? qs.map(pid => leaf(pid)).join("") : bundlesOf(qs, pid => P[pid].tags || []).map(b => { if (typeof b === "string") return leaf(b);
+      const k = `b:${at}|${b.tag}`, n = b.plots.length, r = b.plots.filter(isRead).length; BUN[k] = b;
+      return `<details class="bun ${r === n ? "seen" : ""} ${S.sheet === k || (f && b.plots.includes(f.pid)) ? "on" : ""}" style="--h:${hue(b.tag)}" data-open="${esc(k)}" ${S.open[k] ? "open" : ""}><summary title="unfold the list">${mosaic(b.plots, `data-sheet="${esc(k)}" title="see all ${n} plots"`)}<span class="lb"><span class="ttl" data-sheet="${esc(k)}" title="see all ${n} plots">${esc(b.tag)}</span><span class="lm"><span class="badge">${n} plots</span>${r && r < n ? `<span class="badge">${r} read</span>` : ""}${b.plots.some(live) ? '<span class="live"></span>' : ""}</span></span></summary><div class="kids">${b.plots.map(pid => leaf(pid, b.tag)).join("")}</div></details>`; }).join("");
     const kids = g.subs ? g.subs.map(x => { const qs = ps.filter(pid => x.plots.includes(pid)); if (!qs.length) return "";
-      const k = `g:${g.id}|${x.t}`; return `<details class="grp sub ${qs.every(isRead) ? "seen" : ""}" data-open="${esc(k)}" ${S.open[k] ?? true ? "open" : ""}><summary><span class="ttl">${esc(x.t)}</span><span class="badge">${qs.length}</span></summary><div class="kids">${leaves(qs)}</div></details>`; }).join("") : leaves(ps);
+      const k = `g:${g.id}|${x.t}`; return `<details class="grp sub ${qs.every(isRead) ? "seen" : ""}" data-open="${esc(k)}" ${S.open[k] ?? true ? "open" : ""}><summary><span class="ttl">${esc(x.t)}</span><span class="badge">${qs.length}</span></summary><div class="kids">${leaves(qs, g.id + "|" + x.t)}</div></details>`; }).join("") : leaves(ps, g.id);
     return `<details class="grp ${ps.every(isRead) ? "seen" : ""}" data-open="g:${esc(g.id)}" ${open ? "open" : ""}><summary><span class="ttl">${esc(g.t)}</span><span class="badge">${ps.length}</span></summary><div class="kids">${kids}</div></details>`;
   }).join("") + `</div>`;
 }
@@ -514,6 +525,22 @@ function navPane() {
   return `<h4>${pin}Plots${grp}${ord}</h4>${S.tag ? `<div class="tagbar">showing ${tagChip(S.tag, " ×")}</div>` : ""}${treeNav()}`;
 }
 
+// a bundle opened: all its plots as pictures in the middle. A click opens one; its box sets it beside the open cards
+function sheetHTML() {
+  const b = BUN[S.sheet], n = S.cards.length;
+  return `<div class="crumb"><b>${esc(b.tag)}</b><span>${b.plots.length} plots</span><span class="spacer"></span><button class="btn ${n ? "pri" : ""}" data-sheet="">${n ? `Show the ${n > 1 ? n + " open plots" : "open plot"}` : "Close"}</button></div>
+    <div class="sheet">${b.plots.map(pid => `<div class="tile ${isRead(pid) ? "seen" : ""} ${isOpen(pid) ? "on" : ""}"><button data-from="${esc(pid)}" title="${esc(title(pid))}">${thumb(pid)}<span>${esc(title(pid))}</span></button><label title="show beside the open cards"><input type="checkbox" data-tick="${esc(pid)}" data-stay="1" ${isOpen(pid) ? "checked" : ""}> beside</label></div>`).join("")}</div>`;
+}
+// a plot opened from a bundle: the way back, and the bundle's plot before and after it (also ↑ and ↓)
+function crumbHTML() {
+  const b = BUN[S.from], c = focused(), i = b && c ? b.plots.indexOf(c.pid) : -1;
+  return i < 0 ? "" : `<div class="crumb"><button class="btn" data-sheet="${esc(S.from)}" title="see all ${b.plots.length} plots">▦ ${esc(b.tag)}</button><button class="btn" data-step="-1" title="the plot before (↑)">‹</button><span>${i + 1} of ${b.plots.length}</span><button class="btn" data-step="1" title="the next plot (↓)">›</button></div>`;
+}
+function step(d) {
+  const b = BUN[S.from], c = focused(); if (!b || !c || !b.plots.includes(c.pid)) return false;
+  only(b.plots[(b.plots.indexOf(c.pid) + d + b.plots.length) % b.plots.length], S.from); return true;
+}
+
 /* ---------- render ---------- */
 function seg(name, opts) { return `<span class="seg">` + opts.map(([v, t]) => `<button data-set="${name}|${v}" class="${S[name] === v ? "on" : ""}">${t}</button>`).join("") + `</span>`; }
 function pill() {
@@ -523,7 +550,7 @@ function pill() {
   const q = c.running > 1 || c.queued ? ` · ${c.running || 0} running, ${c.queued || 0} queued` : "";
   return `<span class="pill ${c.st}" id="pill" title="jump to the plot Claude is working on"><span class="lamp"></span>${txt}${q}${c.plot && c.st !== "idle" && P[c.plot] ? ` · <span style="color:var(--muted)">${esc(title(c.plot).slice(0, 28))}…</span>` : ""}</span>`;
 }
-const SCROLL = [".pane.nav", ".pane.side", ".cards"];
+const SCROLL = [".pane.nav", ".pane.side", ".cards", ".sheet"];
 function render() {
   const keep = ["q"].map(id => { const t = document.getElementById(id); return [id, t ? t.value : "", t && document.activeElement === t]; });
   const at = SCROLL.map(s => { const el = document.querySelector(s); return el ? el.scrollTop : 0; });
@@ -548,18 +575,20 @@ function draw() {
   // the cards fill the room column by column, two to a column: the second under the first, the third top right, the
   // fourth bottom right (11-12); a fifth would open a third column
   m.innerHTML = `<div class="pane nav ${S.navmin ? "min" : ""}">${navPane()}</div><div class="grip l" data-grip="navw" title="drag to resize"></div>
-    <div class="room">${n ? `<div class="cards" style="--rows:${n > 1 ? 2 : 1}">${S.cards.map(plotCard).join("")}</div>` : `<div class="empty">Tick a plot in the tree to open it.</div>`}</div>
+    <div class="room">${BUN[S.sheet] ? sheetHTML() : crumbHTML() + (n ? `<div class="cards" style="--rows:${n > 1 ? 2 : 1}">${S.cards.map(plotCard).join("")}</div>` : `<div class="empty">Open a plot, or a bundle of plots, from the list on the left.</div>`)}</div>
     <div class="grip r" data-grip="${bl ? "sideh" : "sidew"}" title="drag to resize"></div><aside class="pane side ${S.sidemin ? "min" : ""}">${sideHTML()}</aside>`;
   document.querySelectorAll(".pv[data-pv]").forEach(pv => { const c = cardOf(pv.dataset.pv); if (c && c.z) zoomTo(pv, c.z); });
   fillTables(); fillSvgs();
 }
 
 /* ---------- events ---------- */
-function only(pid) {  // a click on a plot's name: that plot alone (the boxes add plots beside it)
+function only(pid, from = null) {  // a click on a plot's name: that plot alone (the boxes add plots beside it)
+  S.sheet = null; S.from = from || Object.keys(BUN).find(k => BUN[k].plots.includes(pid)) || null;
   const keep = S.cards.find(c => c.pid === pid);
   S.cards = [keep || newCard(pid)]; S.focus = S.cards[0].id; S.replyTo = "plot"; render();
 }
-function tick(pid, on) {
+function tick(pid, on, stay) {
+  if (!stay) S.sheet = null;
   if (on) { const c = newCard(pid); S.cards.push(c); S.focus = c.id; }
   else { S.cards = S.cards.filter(c => c.pid !== pid); }
   S.replyTo = "plot"; render();
@@ -576,13 +605,13 @@ let popT = 0;
 const pop = () => document.getElementById("pop") || document.body.appendChild(Object.assign(document.createElement("img"), { id: "pop", alt: "" }));
 const unpop = () => { clearTimeout(popT); pop().style.display = "none"; };
 document.addEventListener("mouseover", e => {
-  const leaf = e.target.closest(".leaf"), im = leaf && leaf.querySelector(".thumb");
+  const leaf = e.target.closest(".leaf"), im = leaf && leaf.querySelector("img.thumb");
   if (!im) return unpop();
   if (e.relatedTarget && leaf.contains(e.relatedTarget)) return;
   clearTimeout(popT);
   popT = setTimeout(() => { const p = pop(), r = leaf.getBoundingClientRect(), nav = leaf.closest(".tree").getBoundingClientRect();
     const place = () => { p.style.top = Math.max(8, Math.min(r.top - 40, innerHeight - p.offsetHeight - 8)) + "px"; };
-    p.onload = place; p.src = im.src; p.style.display = "block"; p.style.left = nav.right + 10 + "px"; place(); }, 200);
+    p.onload = place; p.src = im.dataset.full; p.style.display = "block"; p.style.left = nav.right + 10 + "px"; place(); }, 200);
 });
 document.addEventListener("mouseleave", unpop);
 addEventListener("scroll", unpop, true);
@@ -595,10 +624,13 @@ document.addEventListener("click", e => {
   if (go) { const pid = decodeURIComponent(go.dataset.goto), have = S.cards.find(c => c.pid === pid);
     if (P[pid]) { e.preventDefault(); if (have) { S.focus = have.id; render(); } else tick(pid, true); } return; }
   if (sh) { e.preventDefault(); navigator.clipboard.writeText(sh.href).then(() => { sh.textContent = "✓ copied"; setTimeout(() => { sh.textContent = "🔗"; }, 1500); }, () => window.open(sh.href, "_blank")); return; }
-  const t = e.target.closest("[data-set],[data-sel],[data-axis],[data-reply],[data-ok],[data-split],[data-older],[data-blink],[data-close],[data-archive],[data-issue],[data-ser],[data-tag],[data-min],#freset,#send,#sendnow,#pill,#talk");
+  const t = e.target.closest("[data-set],[data-sel],[data-axis],[data-reply],[data-ok],[data-split],[data-older],[data-blink],[data-close],[data-archive],[data-issue],[data-ser],[data-tag],[data-min],[data-sheet],[data-from],[data-step],#freset,#send,#sendnow,#pill,#talk");
   if (!t) { const n = e.target.closest(".pc[data-node]"); if (n && S.focus !== n.dataset.node) { S.focus = n.dataset.node; S.replyTo = "plot"; render(); } return; }
   if (t.dataset.set) { const [k, v] = t.dataset.set.split("|"); S[k] = v; if (PERSIST.includes(k)) store.set(k, v); render(); }
   else if (t.dataset.axis) { const [id, a, v] = t.dataset.axis.split("|"); setAxis(cardOf(id), a, v); }
+  else if (t.dataset.sheet !== undefined) { e.preventDefault(); S.sheet = t.dataset.sheet || null; S.from = null; render(); const r = document.querySelector(".sheet"); if (r) r.scrollTop = 0; }  // not the fold
+  else if (t.dataset.from) only(t.dataset.from, S.sheet);
+  else if (t.dataset.step) step(+t.dataset.step);
   else if (t.dataset.sel) only(t.dataset.sel);
   else if (t.dataset.split) split(cardOf(t.dataset.split));
   else if (t.dataset.older) openOlder(cardOf(t.dataset.older));
@@ -631,7 +663,7 @@ document.addEventListener("change", e => {
   if (e.target.id === "farch") { S.arch = e.target.checked; render(); }
   if (e.target.id === "fold") { S.old = e.target.checked; render(); }
   if (e.target.id === "order") { S.order = e.target.value; store.set("order", S.order); render(); }
-  if (e.target.dataset.tick) tick(e.target.dataset.tick, e.target.checked);
+  if (e.target.dataset.tick) tick(e.target.dataset.tick, e.target.checked, e.target.dataset.stay);
   if (e.target.id === "readbox") setRead(e.target.dataset.pid, e.target.checked);
 });
 document.addEventListener("input", e => { if (e.target.id === "filter") { S.filter = e.target.value; const at = e.target.selectionStart; render();
@@ -640,7 +672,9 @@ document.addEventListener("keydown", e => {
   if (e.key === "Escape" && VOICE.on) { talk(false); return; }
   if (["TEXTAREA", "INPUT", "SELECT"].includes(e.target.tagName)) {
     if (e.key === "Enter" && !e.shiftKey && e.target.id === "q") { e.preventDefault(); document.getElementById("send").click(); } return; }
-  const c = focused(); if (!c || !P[c.pid].axes.length || !["ArrowLeft", "ArrowRight"].includes(e.key)) return;
+  if (["ArrowUp", "ArrowDown"].includes(e.key) && !S.sheet && step(e.key === "ArrowUp" ? -1 : 1)) { e.preventDefault(); return; }
+  if (e.key === "Escape" && S.sheet) { S.sheet = null; render(); return; }
+  const c = focused(); if (!c || S.sheet || !P[c.pid].axes.length || !["ArrowLeft", "ArrowRight"].includes(e.key)) return;
   const p = P[c.pid], [a, vals] = p.axes[0], avail = vals.filter(v => p.files[keyOf(c.pid, { ...c.v, [a]: v })]);
   const i = avail.indexOf(c.v[a]); setAxis(c, a, avail[(i + (e.key === "ArrowRight" ? 1 : -1) + avail.length) % avail.length]);
 });

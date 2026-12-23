@@ -12,6 +12,7 @@ tools/room-scripts-test.sh > /dev/null  # the server launchers, against stub tmu
 if command -v node > /dev/null; then node tools/qa-function-test.mjs > /dev/null; fi  # the shared site's Q&A forwarder
 if command -v node > /dev/null; then node tools/md-link-test.mjs > /dev/null; fi  # card text: only ?open= links render
 if command -v node > /dev/null; then node tools/meeting-test.mjs > /dev/null; fi  # the tree by meeting: numbering, task order, which task a plot goes to
+if command -v node > /dev/null; then node tools/bundle-test.mjs > /dev/null; fi  # the tree: which plots of a tag fold into one bundle
 if command -v node > /dev/null; then node tools/compare-test.mjs > /dev/null; fi  # a card's compare: which older version ⇆ and ◐ show
 python3 room/dashboard.py --project example --export "$t/full" > /dev/null
 mkdir "$t/bare"; cp -r example/figures example/tables "$t/bare/"

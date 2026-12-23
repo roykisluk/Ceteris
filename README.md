@@ -71,6 +71,10 @@ that writes the same bytes clears the flag on the machine that wrote the record,
 edit of a script counts as a change.
 
 ## Reading in the room
+- **Bundles**: in a group of the tree, the plots that share a tag fold into one row, with a picture of four of them. A click
+  on the picture or the name shows them all in the middle, a click on one opens it, and `‹ ›` (or ↑ ↓) then go through the
+  rest; "beside" adds a plot to the open cards, and the row's triangle unfolds the list in the tree. A plot with several
+  tags goes to the one most of its group carries. Bundles are off while you filter by a tag or a word, and by script.
 - **Read**: the box in a plot's details greys it out in the tree, and a task or meeting once all of it is read, until a
   newer file of the plot is drawn. With the Claude panel on, the owner's marks are kept in `.room/readmarks.tsv`, so
   every device of theirs shares them (add it to `.gitignore` to keep them out of git); anyone else's stay in their browser.
