@@ -366,63 +366,10 @@ function askBar() {
     <div class="askrow"><button class="btn pri" id="send" title="Enter: queued behind any run in progress">Ask ⏎</button>${boss() ? `<button class="btn" id="sendnow" title="start at once, beside any run in progress">Ask now</button>` : ""}${seg("model", [["opus", "Opus"], ["sonnet", "Sonnet"]])}${seg("effort", [["low", "low"], ["medium", "medium"], ["high", "high"]])}<span class="hint">${boss() ? "full agent · edits need your OK" : "reads only: the site's files and the analysis code"}</span></div></div>`;
 }
 
-/* ---------- talking with Claude (12-21): 🎙 Talk in the top bar is a spoken conversation about the plot in focus, as
-   with a colleague across the table. It listens (the browser's own speech recognition: Safari and Google Chrome have
-   it, Firefox and most other Chromium browsers do not), sends what was said when you stop talking, and reads the
-   answer aloud, then listens again. Each question follows up the last spoken answer about that plot, so Claude keeps
-   the thread; switch plots and it starts a new one there. The question goes with ctx.voice, so the answer comes short
-   and spoken (agent.py VOICE_NOTE). Talk again, or Esc, ends it. ---------- */
-const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-const VOICE = { on: false, st: "", rec: null, said: new Set(), wait: null, last: {}, text: "" };
-const spoken = s => String(s || "").replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").replace(/^#+ .*$/gm, "").replace(/[`*_#>|]/g, " ").replace(/\s+/g, " ").trim();
-function voiceSet(st, text) {
-  VOICE.st = st; if (text !== undefined) VOICE.text = text;
-  const b = document.getElementById("talkbox"); if (b) b.outerHTML = talkBtn();
-}
-function listen() {
-  if (!SR || !VOICE.on || VOICE.st === "listening") return;
-  const r = VOICE.rec = new SR(); let text = "";
-  r.lang = navigator.language || "en-US"; r.interimResults = true; r.continuous = false;
-  r.onresult = e => { text = [...e.results].map(x => x[0].transcript).join(""); voiceSet("listening", text); };
-  r.onerror = e => { const why = { "not-allowed": "refused", "service-not-allowed": "noservice", network: "nospeech", "audio-capture": "nomic" }[e.error];
-    if (why) { VOICE.on = false; voiceSet(why, ""); } };
-  r.onend = () => {
-    if (!VOICE.on) return;
-    if (text.trim()) send(text.trim()); else { voiceSet("", ""); setTimeout(listen, 300); }  // silence: listen again
-  };
-  try { r.start(); voiceSet("listening", ""); } catch (e) { voiceSet("", ""); }
-}
-function send(text) {
-  const c = focused();
-  if (!c || !window.agent) { say("Open a plot first, then ask me about it."); return; }
-  const last = VOICE.last[c.pid], parent = last && thread(c.pid).some(x => x.id === last) ? last : "plot";
-  voiceSet("waiting", text);
-  window.agent.ask(c, parent, text, false, { voice: true }).then(r => { VOICE.wait = r && r.id; }, () => say("The question did not reach the room."));
-}
-function say(text, after = listen) {
-  speechSynthesis.cancel();
-  const u = new SpeechSynthesisUtterance(spoken(text)); u.lang = navigator.language || "en-US";
-  u.onend = u.onerror = () => { if (VOICE.st === "speaking") voiceSet("", ""); if (VOICE.on) after(); };
-  voiceSet("speaking"); speechSynthesis.speak(u);
-}
-function talk(on) {
-  if (on && !SR) { voiceSet("none"); return; }  // the button shows anyway, so it can say why nothing happens
-  VOICE.on = on;
-  if (!on) { try { VOICE.rec && VOICE.rec.abort(); } catch (e) {} speechSynthesis.cancel(); VOICE.wait = null; voiceSet("", ""); return; }
-  const u = new SpeechSynthesisUtterance(" "); u.volume = 0; speechSynthesis.speak(u);  // a tap lets the page speak later (Safari)
-  listen();
-}
-// the answer to the spoken question, once finished: read aloud, and the next question follows it up
-function heard(pid, c) {
-  if (!VOICE.on || c.k !== "a" || c.live || c.id !== VOICE.wait || VOICE.said.has(c.id)) return;
-  VOICE.said.add(c.id); VOICE.last[pid] = c.id; VOICE.wait = null;
-  say(c.b || c.h || "I have no answer.");
-}
-const talkBtn = () => { if (!asks()) return "";
-  const lab = { listening: "🎙 Listening…", speaking: "🔊 Speaking…", waiting: "🎙 Thinking…", refused: "🎙 Microphone refused",
-    noservice: "🎙 Speech is off: turn on Dictation in System Settings › Keyboard", none: "🎙 This browser can't listen: try Safari or Chrome",
-    nospeech: "🎙 This browser's speech service is off: try Safari or Chrome", nomic: "🎙 No microphone found" }[VOICE.st] || (VOICE.on ? "🎙 On a call" : "🎙 Talk");
-  return `<span id="talkbox" class="talkbox"><button class="btn ${VOICE.on ? "on" : ""}" id="talk" title="${VOICE.on ? "end the conversation (Esc)" : "talk with Claude about the plot in focus: it answers aloud and listens again"}">${lab}</button>${VOICE.on && VOICE.text ? `<span class="heard">“${esc(VOICE.text.slice(-90))}”</span>` : ""}</span>`; };
+/* ---------- a live call with Claude (12-24): call.js, loaded only where the room offers calls (api/hello's voice): the
+   owner's own room under --claude, never the exported site ---------- */
+let CALLS = false;
+const callBtn = () => !CALLS || I.hosted || !asks() ? "" : `<button class="btn ${window.CALL && CALL.on ? "on" : ""}" id="talk" title="${window.CALL && CALL.on ? "end the call (Esc)" : "a live call with Claude about the plot in focus: talk, and talk over it when you like"}">${window.CALL && CALL.on ? "● On a call" : "🎙 Call"}</button>`;
 
 /* ---------- the cards: a grid that fits the room; the wheel zooms the plot under the mouse ---------- */
 function plotCard(c) {
@@ -529,16 +476,17 @@ function navPane() {
 function sheetHTML() {
   const b = BUN[S.sheet], n = S.cards.length;
   return `<div class="crumb"><b>${esc(b.tag)}</b><span>${b.plots.length} plots</span><span class="spacer"></span><button class="btn ${n ? "pri" : ""}" data-sheet="">${n ? `Show the ${n > 1 ? n + " open plots" : "open plot"}` : "Close"}</button></div>
-    <div class="sheet">${b.plots.map(pid => `<div class="tile ${isRead(pid) ? "seen" : ""} ${isOpen(pid) ? "on" : ""}"><button data-from="${esc(pid)}" title="${esc(title(pid))}">${thumb(pid)}<span>${esc(title(pid))}</span></button><label title="show beside the open cards"><input type="checkbox" data-tick="${esc(pid)}" data-stay="1" ${isOpen(pid) ? "checked" : ""}> beside</label></div>`).join("")}</div>`;
+    <div class="sheet">${b.plots.map(pid => `<div class="tile ${isRead(pid) ? "seen" : ""} ${isOpen(pid) ? "on" : ""}"><button data-sel="${esc(pid)}" title="${esc(title(pid))}">${thumb(pid)}<span>${esc(title(pid))}</span></button><label title="show beside the open cards"><input type="checkbox" data-tick="${esc(pid)}" data-stay="1" ${isOpen(pid) ? "checked" : ""}> beside</label></div>`).join("")}</div>`;
 }
 // a plot opened from a bundle: the way back, and the bundle's plot before and after it (also ↑ and ↓)
+const around = () => { const k = S.cards.length === 1 && Object.keys(BUN).find(k => BUN[k].plots.includes(S.cards[0].pid)); return k ? { k, b: BUN[k], i: BUN[k].plots.indexOf(S.cards[0].pid) } : null; };  // the bundle of the one open plot
 function crumbHTML() {
-  const b = BUN[S.from], c = focused(), i = b && c ? b.plots.indexOf(c.pid) : -1;
-  return i < 0 ? "" : `<div class="crumb"><button class="btn" data-sheet="${esc(S.from)}" title="see all ${b.plots.length} plots">▦ ${esc(b.tag)}</button><button class="btn" data-step="-1" title="the plot before (↑)">‹</button><span>${i + 1} of ${b.plots.length}</span><button class="btn" data-step="1" title="the next plot (↓)">›</button></div>`;
+  const { k, b, i } = around() || {};
+  return !b ? "" : `<div class="crumb"><button class="btn" data-sheet="${esc(k)}" title="see all ${b.plots.length} plots">▦ ${esc(b.tag)}</button><button class="btn" data-step="-1" title="the plot before (↑)">‹</button><span>${i + 1} of ${b.plots.length}</span><button class="btn" data-step="1" title="the next plot (↓)">›</button></div>`;
 }
 function step(d) {
-  const b = BUN[S.from], c = focused(); if (!b || !c || !b.plots.includes(c.pid)) return false;
-  only(b.plots[(b.plots.indexOf(c.pid) + d + b.plots.length) % b.plots.length], S.from); return true;
+  const { b, i } = around() || {}; if (!b) return false;
+  only(b.plots[(i + d + b.plots.length) % b.plots.length]); return true;
 }
 
 /* ---------- render ---------- */
@@ -554,7 +502,7 @@ const SCROLL = [".pane.nav", ".pane.side", ".cards", ".sheet"];
 function render() {
   const keep = ["q"].map(id => { const t = document.getElementById(id); return [id, t ? t.value : "", t && document.activeElement === t]; });
   const at = SCROLL.map(s => { const el = document.querySelector(s); return el ? el.scrollTop : 0; });
-  draw();
+  draw(); if (window.CALL && CALL.on) CALL.draw();
   SCROLL.forEach((s, i) => { const el = document.querySelector(s); if (el) el.scrollTop = at[i]; });
   keep.forEach(([id, v, f]) => { const t = document.getElementById(id); if (t && v) t.value = v; if (t && f) t.focus(); });
 }
@@ -566,7 +514,7 @@ function draw() {
     <span title="the details of the open plot: beside the cards, or under them (Auto: under them on an iPad or a narrow window)">Details ${seg("detail", [["auto", "Auto"], ["side", "Side"], ["below", "Below"]])}</span>
     <span class="spacer"></span><span>index read ${esc(I.read)}</span>`;
   document.getElementById("top").innerHTML = `<span class="brand">${esc(I.title)}<small>control room</small></span>
-    <input class="filter" id="filter" placeholder="filter plots…" value="${esc(S.filter)}">${filterMenu()}<span class="spacer"></span>${talkBtn()}${pill()}`;
+    <input class="filter" id="filter" placeholder="filter plots…" value="${esc(S.filter)}">${filterMenu()}<span class="spacer"></span>${callBtn()}${pill()}`;
   document.getElementById("bannerslot").innerHTML = owner() || I.hosted ? "" : `<div class="banner">Collaborator preview: what collaborators would see once this is on the hosted site. No Claude, no Q&A, no script names.</div>`;
   const m = document.getElementById("main"), n = S.cards.length;
   const bl = below();
@@ -582,8 +530,8 @@ function draw() {
 }
 
 /* ---------- events ---------- */
-function only(pid, from = null) {  // a click on a plot's name: that plot alone (the boxes add plots beside it)
-  S.sheet = null; S.from = from || Object.keys(BUN).find(k => BUN[k].plots.includes(pid)) || null;
+function only(pid) {  // a click on a plot's name: that plot alone (the boxes add plots beside it)
+  S.sheet = null;
   const keep = S.cards.find(c => c.pid === pid);
   S.cards = [keep || newCard(pid)]; S.focus = S.cards[0].id; S.replyTo = "plot"; render();
 }
@@ -624,12 +572,11 @@ document.addEventListener("click", e => {
   if (go) { const pid = decodeURIComponent(go.dataset.goto), have = S.cards.find(c => c.pid === pid);
     if (P[pid]) { e.preventDefault(); if (have) { S.focus = have.id; render(); } else tick(pid, true); } return; }
   if (sh) { e.preventDefault(); navigator.clipboard.writeText(sh.href).then(() => { sh.textContent = "✓ copied"; setTimeout(() => { sh.textContent = "🔗"; }, 1500); }, () => window.open(sh.href, "_blank")); return; }
-  const t = e.target.closest("[data-set],[data-sel],[data-axis],[data-reply],[data-ok],[data-split],[data-older],[data-blink],[data-close],[data-archive],[data-issue],[data-ser],[data-tag],[data-min],[data-sheet],[data-from],[data-step],#freset,#send,#sendnow,#pill,#talk");
+  const t = e.target.closest("[data-set],[data-sel],[data-axis],[data-reply],[data-ok],[data-split],[data-older],[data-blink],[data-close],[data-archive],[data-issue],[data-ser],[data-tag],[data-min],[data-sheet],[data-step],#freset,#send,#sendnow,#pill,#talk");
   if (!t) { const n = e.target.closest(".pc[data-node]"); if (n && S.focus !== n.dataset.node) { S.focus = n.dataset.node; S.replyTo = "plot"; render(); } return; }
   if (t.dataset.set) { const [k, v] = t.dataset.set.split("|"); S[k] = v; if (PERSIST.includes(k)) store.set(k, v); render(); }
   else if (t.dataset.axis) { const [id, a, v] = t.dataset.axis.split("|"); setAxis(cardOf(id), a, v); }
-  else if (t.dataset.sheet !== undefined) { e.preventDefault(); S.sheet = t.dataset.sheet || null; S.from = null; render(); const r = document.querySelector(".sheet"); if (r) r.scrollTop = 0; }  // not the fold
-  else if (t.dataset.from) only(t.dataset.from, S.sheet);
+  else if (t.dataset.sheet !== undefined) { e.preventDefault(); S.sheet = t.dataset.sheet || null; render(); const r = document.querySelector(".sheet"); if (r) r.scrollTop = 0; }  // not the fold
   else if (t.dataset.step) step(+t.dataset.step);
   else if (t.dataset.sel) only(t.dataset.sel);
   else if (t.dataset.split) split(cardOf(t.dataset.split));
@@ -651,7 +598,7 @@ document.addEventListener("click", e => {
   else if (t.dataset.ok && window.agent) { const [id, v] = t.dataset.ok.split("§"); window.agent.approve(id, v); }
   else if ((t.id === "send" || t.id === "sendnow") && window.agent) { const q = document.getElementById("q"); if (q && q.value.trim()) window.agent.ask(focused(), S.replyTo, q.value.trim(), t.id === "sendnow"); }
   else if (t.id === "pill" && S.claude.plot && P[S.claude.plot]) only(S.claude.plot);
-  else if (t.id === "talk") talk(!VOICE.on);
+  else if (t.id === "talk" && window.CALL) CALL.on ? CALL.end() : CALL.start();
 });
 document.addEventListener("toggle", e => { const d = e.target; if (d.dataset && d.dataset.open) { S.open[d.dataset.open] = d.open;
   if (d.dataset.open.startsWith("sec:")) store.set(d.dataset.open, d.open ? "1" : "0"); } }, true);
@@ -669,7 +616,7 @@ document.addEventListener("change", e => {
 document.addEventListener("input", e => { if (e.target.id === "filter") { S.filter = e.target.value; const at = e.target.selectionStart; render();
   const f = document.getElementById("filter"); f.focus(); f.setSelectionRange(at, at); } });
 document.addEventListener("keydown", e => {
-  if (e.key === "Escape" && VOICE.on) { talk(false); return; }
+  if (e.key === "Escape" && window.CALL && CALL.on) { CALL.end(); return; }
   if (["TEXTAREA", "INPUT", "SELECT"].includes(e.target.tagName)) {
     if (e.key === "Enter" && !e.shiftKey && e.target.id === "q") { e.preventDefault(); document.getElementById("send").click(); } return; }
   if (["ArrowUp", "ArrowDown"].includes(e.key) && !S.sheet && step(e.key === "ArrowUp" ? -1 : 1)) { e.preventDefault(); return; }
@@ -696,7 +643,8 @@ async function hello() {
   try {
     const r = await fetch("api/hello", { signal: AbortSignal.timeout(5000) });
     const d = (r.headers.get("Content-Type") || "").includes("json") ? await r.json() : {};
-    CLAUDE = !!d.ok; ROLE = CLAUDE ? d.role || "owner" : ""; OFFLINE = !!d.offline;
+    CLAUDE = !!d.ok; ROLE = CLAUDE ? d.role || "owner" : ""; OFFLINE = !!d.offline; CALLS = !!d.voice && !I.hosted;
+    if (CALLS && !window.CALL) { const s = document.createElement("script"); s.src = "app/call.js?v=" + d.voice; document.head.appendChild(s); }
     // the ask bar's model: what this browser picked, else Opus for the owner and Sonnet for a coauthor (the owner, 11-15)
     S.model = store.get("model", ROLE === "reader" ? "sonnet" : "opus"); S.effort = store.get("effort", "medium");
   } catch (e) { CLAUDE = false; }
@@ -731,18 +679,18 @@ window.agentStart = async () => {
   const es = new EventSource("api/events");
   es.onmessage = m => {
     const ev = JSON.parse(m.data);
-    if (ev.t === "card") { upsert(ev.plot, ev.card); if (!patch(ev.card)) render(); heard(ev.plot, ev.card); }
+    if (ev.t === "card") { upsert(ev.plot, ev.card); if (!patch(ev.card)) render();
+      if (window.CALL && CALL.on && ev.card.k === "ok" && !ev.card.res) { S.open["sec:claude"] = true; const c = S.cards.find(c => c.pid === ev.plot); if (c) S.focus = c.id; render(); const ok = document.querySelector(`[data-card="${CSS.escape(ev.card.id)}"]`); if (ok) ok.scrollIntoView({ block: "center" }); } }  // a call needs your OK: its card in sight
     if (ev.t === "status") { const was = S.claude.st; Object.assign(S.claude, ev); if ((was === "idle") !== (ev.st === "idle") || ev.st === "done") render(); else repill(); }
   };
   setInterval(() => { if (!["idle", "done"].includes(S.claude.st)) { repill(); Object.values(T).flat().filter(c => c.live).forEach(patch); } }, 1000);
 };
 window.agent = {
-  ask(c, parent, text, now, extra = {}) {
+  ask(c, parent, text, now) {
     const pid = c.pid, f = fileOf(c);
-    const sent = post("api/ask", { plot: pid, parent, text, now, model: S.model, effort: S.effort, ctx: { title: P[pid].title, variant: label(pid, c.v), path: f.path, script: P[pid].script,
-      caption: f.caption_txt ? f.path.replace(/\.[^.]+$/, ".txt") : "", ...extra } });
-    if (!extra.voice) { const q = document.getElementById("q"); if (q) q.value = ""; S.replyTo = "plot"; }
-    return sent;
+    post("api/ask", { plot: pid, parent, text, now, model: S.model, effort: S.effort, ctx: { title: P[pid].title, variant: label(pid, c.v), path: f.path, script: P[pid].script,
+      caption: f.caption_txt ? f.path.replace(/\.[^.]+$/, ".txt") : "" } });
+    const q = document.getElementById("q"); if (q) q.value = ""; S.replyTo = "plot";
   },
   approve(id, v) {
     const el = document.querySelector(`[data-card="${CSS.escape(id)}"]`), msg = el && el.querySelector("textarea.msg");

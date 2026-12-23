@@ -12,7 +12,7 @@ the paths he ticked itself (only paths changed since the thread began are ticked
     uv run --with claude-agent-sdk python room/dashboard.py --claude
     python3 room/agent.py --selftest      # card parsing and the canvas round trip, no model call
 """
-import asyncio, dataclasses, json, os, queue, re, shlex, subprocess, sys, tempfile, threading, time, uuid
+import asyncio, base64, dataclasses, json, os, queue, re, shlex, subprocess, sys, tempfile, threading, time, uuid
 
 from project import CFG, PEOPLE, ROOT  # the project and its .room/config.toml (room/project.py)
 
@@ -51,14 +51,24 @@ SYS = f"""You are answering inside {WHO}'s research control room (the dashboard 
 - You may read, run and edit as in a terminal session; anything the settings do not allow asks {WHO} through a card.
 - Never commit or push on your own. If {WHO} asks for a commit, run `git commit -m "<message>"`: the dashboard shows {WHO} a card and commits the files they tick.
 """ + PLAIN
-# Talk in the room (12-21): a spoken conversation about the plot on screen, each answer read aloud by the browser
-VOICE_NOTE = ("This is a spoken conversation: the answer is read aloud. Keep the Question, Label and Title lines, then answer "
-              "the way a colleague would across the table: two to four short sentences, plain words, no lists, tables, headings, "
-              "symbols, file names or ### sections. If it needs more, say the gist and offer to go on.")
+# a call (12-24): the owner talks with Claude about the plot on screen, and everything Claude writes is spoken at once
+CALL_SYS = f"""You are on a voice call with {WHO}, an economist, about the figures and tables of a research project. {WHO} sees them on
+screen in the project's dashboard and talks to you; every word you write is spoken aloud as you write it.
+- Talk the way a colleague does across the table: the answer first, two to four short sentences, plain words. No lists, headings,
+  symbols, markdown, file names or code; write numbers and units as they are said ("about half a percent"). If there is more, say the
+  gist and offer to go on.
+- Always speak English, also when {WHO} speaks Hebrew: the voice has no Hebrew.
+- What you get is a transcript of speech, with mistakes: read odd words as the nearest sensible term, and ask only when it matters.
+- {WHO} can talk over you. A note then says how much of your answer was heard: go on from there, without repeating it.
+- You see the plot itself. Answer from it when you can. To check a file or run something, first say so in a few words ("Let me
+  check the script"), then do it. Anything that needs approval shows a card on {WHO}'s screen.
+- Never edit, commit or push unless {WHO} asks for it plainly in this call.
+""" + PLAIN
 if _pf := CFG.get("claude", {}).get("prompt_file"):  # the project's own lines, appended (.room/claude-prompt.md)
     try:
         with open(os.path.join(ROOT, _pf), encoding="utf-8") as _fh:
-            SYS += "\n" + _fh.read().strip()
+            _own = _fh.read().strip()
+            SYS, CALL_SYS = SYS + "\n" + _own, CALL_SYS + "\n" + _own
     except OSError as e:
         sys.exit(f"[claude] prompt_file in .room/config.toml: {e}")
 
@@ -275,20 +285,24 @@ class Hub:
         effort = effort if effort in EFFORTS else "medium"
         now = now and role == "owner" and not is_chat(pid)  # a coauthor's question waits its turn: one run at a time on the
         # owner's quota; a chat message too, so a chat never has two runs writing to one session
+        run = self.new_run(pid, parent, text, ctx, model, effort, who, role)
+        if now:
+            threading.Thread(target=self.execute, args=(run,), daemon=True).start()
+        else:
+            run["a"]["queued"] = True
+            self.queued += 1
+            self.set_status()
+            self.q.put(run)
+        return run["a"]["id"]
+
+    def new_run(self, pid, parent, text, ctx, model, effort, who="", role="owner"):
+        """A question's card and its (live, empty) answer card, on the page at once, and the run that fills it."""
         i = uuid.uuid4().hex[:8]
         q = dict(id="q" + i, par=parent, k="q", h=text, edge="…", by=f"{who or OWNER} · " + time.strftime("%m-%d %H:%M"), role=role)
         a = dict(id="a" + i, par=q["id"], k="a", h="", b="", live=True, t0=int(time.time() * 1000), steps=[], thinking="", role=role)
         self.cards.setdefault(pid, []).extend([q, a])
         self.card(pid, q), self.card(pid, a)
-        run = dict(pid=pid, q=q, a=a, text=text, ctx=ctx, model=model, effort=effort, who=who or WHO, role=role)
-        if now:
-            threading.Thread(target=self.execute, args=(run,), daemon=True).start()
-        else:
-            a["queued"] = True
-            self.queued += 1
-            self.set_status()
-            self.q.put(run)
-        return a["id"]
+        return dict(pid=pid, q=q, a=a, text=text, ctx=ctx, model=model, effort=effort, who=who or WHO, role=role)
 
     def answer(self, cid, choice):
         """The owner clicked a button on a Needs-you card; choice is a string, or a dict for the commit card."""
@@ -364,10 +378,61 @@ class Hub:
         run["a"]["waiting"] = True
         self.card(run["pid"], c), self.card(run["pid"], run["a"])
         self.set_status(st="waiting")
+        if run.get("out"):  # on a call (room/call.py)
+            run["out"].put(("text", "\nThat needs your OK, on the screen.\n"))
         choice = await fut
         run["a"]["waiting"] = False
         self.set_status(st="thinking")
         return c, choice
+
+    def guards(self, cur, start):
+        """(can_use_tool, the Bash hook) of a full run: what the settings do not allow, and every git write, becomes a card
+        under the answer of cur(), the run it belongs to; start() is the working tree as it was before that run."""
+        from claude_agent_sdk import types as T
+
+        async def can_use_tool(name, inp, tctx):
+            rules = [r for u in (tctx.suggestions or []) for r in (getattr(u, "rules", None) or [])]
+            rule = ", ".join(f"{getattr(r, 'tool_name', '')}({getattr(r, 'rule_content', '') or ''})" for r in rules)
+            buttons = [["once", "Allow once"]] + ([["thread", f"Allow {rule} for this thread"]] if rule else []) + [["deny", "Deny"]]
+            c, choice = await self.wait_card(cur(), dict(h=f"Claude wants to use {name}", b=short(name, inp), buttons=buttons))
+            c.update(res={"once": "✓ Allowed once", "thread": f"✓ Allowed {rule} for this thread", "deny": "✕ Denied"}.get(choice, str(choice)))
+            self.card(cur()["pid"], c)
+            if choice == "deny":
+                return T.PermissionResultDeny(message=f"Denied in the dashboard by {WHO}.")
+            # the SDK's suggestions may name localSettings; "for this thread" must not outlive the thread
+            keep = [dataclasses.replace(u, destination="session") for u in (tctx.suggestions or [])]
+            return T.PermissionResultAllow(updated_permissions=keep if choice == "thread" else None)
+
+        async def gate(inp, tool_use_id, hctx):
+            cmd = (inp.get("tool_input") or {}).get("command", "")
+            subs = git_subs(cmd) if inp.get("tool_name") == "Bash" else []
+            if not set(subs) - GIT_READ:
+                return {}  # no git, or read-only git: the normal permission flow decides
+            if not {"commit", "push"} & set(subs):  # any other git write: a plain card, once or deny
+                c, choice = await self.wait_card(cur(), dict(h=f"Claude wants to run git {' '.join(s for s in subs if s not in GIT_READ)}",
+                                                          b=cmd[:400], buttons=[["once", "Allow once"], ["deny", "Deny"]]))
+                c.update(res="✓ Allowed once" if choice == "once" else "✕ Denied")
+                self.card(cur()["pid"], c)
+                return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow" if choice == "once" else "deny",
+                                               "permissionDecisionReason": f"Decided in the dashboard by {WHO}."}}
+            now = dirty()
+            paths = [[p, True, ""] for p, s in sorted(now.items()) if p not in start() or start()[p] != s]
+            other = len(now) - len(paths)  # changed before this question (other sessions' work): not offered
+            c, choice = await self.wait_card(cur(), dict(h="Claude wants to commit", commit=True, paths=paths,
+                                                      b=cmd[:400] + (f"\n\n{other} other changed path(s) predate this question and are left out." if other else ""),
+                                                      msg=commit_message(cmd) or f"Dashboard: {cur()['text'][:70]}",
+                                                      buttons=[["commit", "Commit"], ["push", "Commit and push"], ["deny", "Deny"]]))
+            if not isinstance(choice, dict) or choice.get("do") not in ("commit", "push"):
+                c.update(res="✕ Denied")
+                self.card(cur()["pid"], c)
+                return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
+                                               "permissionDecisionReason": f"The commit was denied in the dashboard by {WHO}."}}
+            note = self.commit(choice.get("paths") or [], choice.get("msg") or "Dashboard commit", choice["do"] == "push")
+            c.update(res=note)
+            self.card(cur()["pid"], c)
+            return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
+                                           "permissionDecisionReason": f"The dashboard made the commit itself on the owner's OK: {note}. Do not run git commit or push again."}}
+        return can_use_tool, gate
 
     async def go(self, run):
         from claude_agent_sdk import query, ClaudeAgentOptions, HookMatcher, types as T
@@ -400,53 +465,10 @@ class Hub:
                            f"Showing: {ctx.get('variant', '')}\nFile: {ctx.get('path', '')} (open it with Read to see it)\n"
                            f"Drawn by: {ctx.get('script', '')}\n" + (f"Caption: {ctx['caption']}\n" if ctx.get("caption") else "")
                            + f"\n{asker}'s question: {run['text']}")
-        if ctx.get("voice"):  # the room's Talk (12-21): the answer is read aloud
-            prompt_text += "\n\n" + VOICE_NOTE
         if history:  # a follow-up across roles starts fresh from what the dashboard shows of the thread
             prompt_text = f"The thread so far, as the dashboard shows it:\n\n{history}\n\n" + prompt_text
 
-        async def can_use_tool(name, inp, tctx):
-            rules = [r for u in (tctx.suggestions or []) for r in (getattr(u, "rules", None) or [])]
-            rule = ", ".join(f"{getattr(r, 'tool_name', '')}({getattr(r, 'rule_content', '') or ''})" for r in rules)
-            buttons = [["once", "Allow once"]] + ([["thread", f"Allow {rule} for this thread"]] if rule else []) + [["deny", "Deny"]]
-            c, choice = await self.wait_card(run, dict(h=f"Claude wants to use {name}", b=short(name, inp), buttons=buttons))
-            c.update(res={"once": "✓ Allowed once", "thread": f"✓ Allowed {rule} for this thread", "deny": "✕ Denied"}.get(choice, str(choice)))
-            self.card(pid, c)
-            if choice == "deny":
-                return T.PermissionResultDeny(message=f"Denied in the dashboard by {WHO}.")
-            # the SDK's suggestions may name localSettings; "for this thread" must not outlive the thread
-            keep = [dataclasses.replace(u, destination="session") for u in (tctx.suggestions or [])]
-            return T.PermissionResultAllow(updated_permissions=keep if choice == "thread" else None)
-
-        async def gate(inp, tool_use_id, hctx):
-            cmd = (inp.get("tool_input") or {}).get("command", "")
-            subs = git_subs(cmd) if inp.get("tool_name") == "Bash" else []
-            if not set(subs) - GIT_READ:
-                return {}  # no git, or read-only git: the normal permission flow decides
-            if not {"commit", "push"} & set(subs):  # any other git write: a plain card, once or deny
-                c, choice = await self.wait_card(run, dict(h=f"Claude wants to run git {' '.join(s for s in subs if s not in GIT_READ)}",
-                                                          b=cmd[:400], buttons=[["once", "Allow once"], ["deny", "Deny"]]))
-                c.update(res="✓ Allowed once" if choice == "once" else "✕ Denied")
-                self.card(pid, c)
-                return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow" if choice == "once" else "deny",
-                                               "permissionDecisionReason": f"Decided in the dashboard by {WHO}."}}
-            now = dirty()
-            paths = [[p, True, ""] for p, s in sorted(now.items()) if p not in start or start[p] != s]
-            other = len(now) - len(paths)  # changed before this question (other sessions' work): not offered
-            c, choice = await self.wait_card(run, dict(h="Claude wants to commit", commit=True, paths=paths,
-                                                      b=cmd[:400] + (f"\n\n{other} other changed path(s) predate this question and are left out." if other else ""),
-                                                      msg=commit_message(cmd) or f"Dashboard: {run['text'][:70]}",
-                                                      buttons=[["commit", "Commit"], ["push", "Commit and push"], ["deny", "Deny"]]))
-            if not isinstance(choice, dict) or choice.get("do") not in ("commit", "push"):
-                c.update(res="✕ Denied")
-                self.card(pid, c)
-                return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
-                                               "permissionDecisionReason": f"The commit was denied in the dashboard by {WHO}."}}
-            note = self.commit(choice.get("paths") or [], choice.get("msg") or "Dashboard commit", choice["do"] == "push")
-            c.update(res=note)
-            self.card(pid, c)
-            return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
-                                           "permissionDecisionReason": f"The dashboard made the commit itself on the owner's OK: {note}. Do not run git commit or push again."}}
+        can_use_tool, gate = self.guards(lambda: run, lambda: start)
 
         async def prompt():
             yield {"type": "user", "message": {"role": "user", "content": prompt_text}}
@@ -473,24 +495,8 @@ class Hub:
                                   hooks={"PreToolUse": [HookMatcher(matcher="Bash", hooks=[gate], timeout=86400)]}, **resume)
         last, result = 0.0, None
         async for m in query(prompt=prompt(), options=opts):
-            kind = type(m).__name__
-            if kind == "StreamEvent" and m.parent_tool_use_id is None:
-                ev = m.event
-                if ev.get("type") == "content_block_delta":
-                    d = ev["delta"]
-                    if d["type"] == "thinking_delta":
-                        a["thinking"] += d.get("thinking", "")
-                    elif d["type"] == "text_delta":
-                        a["b"] += d.get("text", "")
-                        if self.status["st"] != "writing":
-                            self.set_status(st="writing")
-            elif kind == "AssistantMessage" and m.parent_tool_use_id is None:
-                a.update(session=m.session_id, msg=m.uuid)
-                for blk in m.content:
-                    if type(blk).__name__ == "ToolUseBlock":
-                        a["steps"].append([blk.name, short(blk.name, blk.input)])
-                        a["b"] = ""  # narration before a tool call is not the answer
-            elif kind == "ResultMessage":
+            self.take(a, m)
+            if type(m).__name__ == "ResultMessage":
                 result = m
             if time.time() - last > 0.15:  # ponytail: whole-card updates, throttled; deltas if answers get long
                 self.card(pid, a)
@@ -499,6 +505,28 @@ class Hub:
             a["session"] = result.session_id
         self.finish(run, start, (result.result if result and result.result else a["b"]) or "",
                     f" · ${result.total_cost_usd:.2f}" if result and result.total_cost_usd else "")
+
+    def take(self, a, m):
+        """One message of a run into its answer card; returns the text it added."""
+        kind, new = type(m).__name__, ""
+        if kind == "StreamEvent" and m.parent_tool_use_id is None:
+            ev = m.event
+            if ev.get("type") == "content_block_delta":
+                d = ev["delta"]
+                if d["type"] == "thinking_delta":
+                    a["thinking"] += d.get("thinking", "")
+                elif d["type"] == "text_delta":
+                    new = d.get("text", "")
+                    a["b"] += new
+                    if self.status["st"] != "writing":
+                        self.set_status(st="writing")
+        elif kind == "AssistantMessage" and m.parent_tool_use_id is None:
+            a.update(session=m.session_id, msg=m.uuid)
+            for blk in m.content:
+                if type(blk).__name__ == "ToolUseBlock":
+                    a["steps"].append([blk.name, short(blk.name, blk.input)])
+                    a["b"] = ""  # narration before a tool call is not the answer
+        return new
 
     def finish(self, run, start, text, cost=""):
         """The run's final reply becomes the answer card, its pitfall and another-way cards, and a changed-files card."""

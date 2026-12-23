@@ -8,6 +8,7 @@ cd "$(git rev-parse --show-toplevel)"
 t=$(mktemp -d); trap 'rm -rf "$t" "$HOME/.cache/bare-png"' EXIT  # the copy is named bare, and so is its PNG cache
 python3 room/dashboard.py --selftest > /dev/null
 python3 room/agent.py --selftest > /dev/null
+python3 room/call.py --selftest > /dev/null  # a scripted call: talking over the answer, a pause, a cough, its own echo
 tools/room-scripts-test.sh > /dev/null  # the server launchers, against stub tmux, uv and cloudflared
 if command -v node > /dev/null; then node tools/qa-function-test.mjs > /dev/null; fi  # the shared site's Q&A forwarder
 if command -v node > /dev/null; then node tools/md-link-test.mjs > /dev/null; fi  # card text: only ?open= links render
@@ -20,6 +21,8 @@ python3 room/dashboard.py --project "$t/bare" --export "$t/out" > /dev/null
 for d in full out; do
   python3 -c 'import json, sys; n = len(json.load(open(sys.argv[1]))["plots"]); assert n == 9, f"{sys.argv[1]}: {n} plots, expected 9"' "$t/$d/index.json"
 done
+# the live call stays in the owner's own room: the public copy holds no call code, and nothing in it asks for a microphone
+[ ! -e "$t/full/app/call.js" ] && ! grep -rqE "getUserMedia|api/voice" "$t/full" || { echo "pre-push: the exported site holds call code" >&2; exit 1; }
 tools/clean-check.sh
 echo "someone@""university.edu" > "$t/canary"  # split, so this file passes the check
 if tools/clean-check.sh "$t/canary" > /dev/null; then echo "pre-push: the clean check let an e-mail address through" >&2; exit 1; fi

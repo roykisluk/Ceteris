@@ -81,11 +81,9 @@ edit of a script counts as a change.
 - **Details** (in the top bar): Side puts a plot's details beside the cards, Below puts them under the cards (a grip sets
   their height), and Auto picks Below on a touch screen under 1400 px wide, such as an iPad either way up, or in any
   window under 1100 px.
-- **🎙 Talk** (top bar, on every page of the room): a spoken conversation with Claude about the plot in focus, like
-  talking it over with a colleague. The browser listens, sends what you said when you stop talking, reads the short
-  answer aloud and listens again; each new question follows on from the last one about the same plot. Talk again, or
-  Esc, ends it. It uses the browser's own speech tools: Safari and Chrome have them (Safari also needs Dictation on in
-  System Settings › Keyboard); in a browser without them (Firefox, and some Chromium-based ones) the button says so.
+- **🎙 Call** (top bar, in your own room with the Claude panel on): a live call with Claude about the plot in focus. Talk, in
+  English or Hebrew; it answers aloud, in English, about three seconds after you stop. Talk over it and it goes quiet at
+  once and listens. Switch plots in mid-call and it sees the new one. See *The live call* below.
 
 ## Publishing (optional)
 `--export DIR` writes the room as static files that any static host can serve. The built-in recipe is Cloudflare Pages
@@ -119,6 +117,24 @@ checks (the room's env: `QA_SERVICE_ID`, the token's client id, and `PAGES_AUD`,
 (`[hosted] emails`) keeps the full panel. Everyone else gets a read-only Claude: it reads only a folder holding what
 the site shows plus the tracked code, has no other tool and no approvals, and defaults to Sonnet. When the room is
 down, the site works and the panel says so.
+
+## The live call (optional)
+Needs the Claude panel and `uv` on the machine that runs the room; a GPU (NVIDIA, or an Apple chip) makes it quick. Press
+🎙 Call with a plot open and allow the microphone. The browser gives one only to `127.0.0.1` or an `https` address. The first
+call ever downloads the speech models (about 4 GB); a call after a break waits some twenty seconds for them to load.
+- **What runs where.** The page finds where you start and stop talking (Silero VAD) and sends each stretch of speech to the
+  room; there Whisper hears it (ivrit.ai's Hebrew model, and the stock one for English), a Claude session kept open for the
+  whole call answers, and Kokoro speaks each sentence as it is written. All the speech models are open and run on the
+  room's machine: no sound goes to any outside service. The text of what you say goes to Claude, as a typed question does.
+- **Talking over it.** The sound drops when you begin, stops once it is speech, and goes on if it was a cough or its own echo;
+  Claude is told how much you heard. The browser removes the answer's sound from the microphone; if it still
+  interrupts itself on loudspeakers, use headphones. A pause inside a question is fine: go on before it answers.
+- **The panel**: the ball stops the answer, Mute closes the microphone, and the language can be fixed when it guesses wrong. End or Esc
+  ends the call. Questions and answers are saved as cards in the plot's Claude fold.
+- **What Claude may do**: read the project; anything its project settings do not allow shows a card for your OK, as in the panel. Calls
+  use the model picked in the ask bar, on low effort. The call is the owner's alone; the exported site has no trace of it.
+- **What stays running**: `room/voice.py`, which holds the speech models (about 4 GB on the GPU, and `~/.gpu.lock`) and ends by
+  itself five minutes after the last word. To stop it at once: `pkill -f room/voice.py`. Its log: `~/.cache/ceteris/voice.log`.
 
 ## Updating
 `git pull` in your clone. `CHANGELOG.md` has one line for each change that asks you to do something.

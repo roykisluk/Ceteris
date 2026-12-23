@@ -23,7 +23,7 @@ served, and nothing is written but .room/runs.tsv (what each output was made fro
 the room, with --claude only: archiving a plot (.room/archived.tsv, /api/archive), the importance mark
 (.room/importance.tsv, /api/importance). Standard library, plus poppler's pdftoppm to show a PDF's page 1 as an image.
 """
-import argparse, csv, glob, hashlib, html, json, mimetypes, os, queue, re, secrets, shutil, subprocess, sys, tempfile, threading, time
+import argparse, csv, glob, hashlib, html, json, mimetypes, os, queue, re, secrets, shutil, subprocess, sys, tempfile, threading, time, urllib.request
 from collections import Counter, defaultdict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, unquote, urlsplit
@@ -1526,11 +1526,11 @@ def spec_of(path):
 DPI = 400  # a ~1200 px wide card on a 2x screen needs ~2400 px; also in img_url, so a new dpi is a new URL
 
 
-def pdf_png(p, plain=False, small=False):
+def pdf_png(p, plain=False, px=0):
     """Page 1 of a PDF as PNG bytes, the equation page unless `plain`; rendered in a temporary folder, so nothing is
-    written to the repo. `small`: 640 px on its long side, for the tree and the bundles (th/ in place of png/)."""
+    written to the repo. `px`: that many on its long side, 640 for the tree and the bundles (th/ in place of png/)."""
     p = os.path.join(ROOT, os.path.relpath(p, ROOT) if plain else eq_of(os.path.relpath(p, ROOT)))
-    key = (p, os.path.getmtime(p), "small" if small else DPI)  # the dpi in the key drops images cached at an older one
+    key = (p, os.path.getmtime(p), ("px", px) if px else DPI)  # the dpi in the key drops images cached at an older one
     if key not in PNG:
         disk = os.path.join(PNG_DIR, hashlib.md5(repr(key).encode()).hexdigest() + ".png")
         if not os.path.isfile(disk):
@@ -1539,7 +1539,7 @@ def pdf_png(p, plain=False, small=False):
                 raise SystemExit(1)
             os.makedirs(PNG_DIR, exist_ok=True)
             with tempfile.TemporaryDirectory(dir=PNG_DIR) as t:  # same disk, so the move is atomic
-                subprocess.run(["pdftoppm", "-png", *(["-scale-to", "640"] if small else ["-r", str(DPI)]), "-singlefile", p, os.path.join(t, "x")], check=True)
+                subprocess.run(["pdftoppm", "-png", *(["-scale-to", str(px)] if px else ["-r", str(DPI)]), "-singlefile", p, os.path.join(t, "x")], check=True)
                 os.replace(os.path.join(t, "x.png"), disk)
         with open(disk, "rb") as fh:
             PNG[key] = fh.read()
@@ -1793,7 +1793,7 @@ def export(out):
             if path in small:
                 os.makedirs(os.path.join(out, "th", os.path.dirname(path)), exist_ok=True)
                 with open(os.path.join(out, "th", path + (".plain.png" if plain else ".png")), "wb") as fh:
-                    fh.write(pdf_png(src, plain, small=True))
+                    fh.write(pdf_png(src, plain, 640))
     rough = sorted(pid for pid, p in ix["plots"].items()  # a file or column name, or a title that is only the file name
                    if INTERNAL.search(p["title"]) or p["title"] == full["plots"][pid].get("name"))
     undef = sorted({n for p in ix["plots"].values() for f in p["files"].values() for n in variables(f["path"], undefined=True)})
@@ -2086,7 +2086,7 @@ def identity(h, key=None):
 
 def may(role, path):
     """A reader asks, files issues and reads threads; approving, archiving, marks and sharing are the owner's."""
-    return role == "owner" or path not in OWNER_ONLY
+    return role == "owner" or (path not in OWNER_ONLY and not path.startswith("/api/voice/"))
 
 
 def allowed(h, post=False, key=None):
@@ -2100,6 +2100,69 @@ def allowed(h, post=False, key=None):
         jar = dict(c.strip().split("=", 1) for c in h.get("Cookie", "").split(";") if "=" in c)
         return ("owner", "") if secrets.compare_digest(jar.get("cr", ""), TOKEN) else None
     return bool(PUBLIC) and host == PUBLIC and (not post or origin == f"https://{PUBLIC}") and identity(h, key)
+
+
+# a live call (12-24; room/call.py): the owner's, under --claude. Its voice detection runs in the page, on these files of two npm
+# packages (MIT / ISC), fetched once into ~/.cache/ceteris/vad and served from here only if their sha256 is the one below
+CALLS = {}
+VAD_URL = "https://cdn.jsdelivr.net/npm/"
+VAD = {"ort.wasm.min.js": ("onnxruntime-web@1.22.0/dist/", "65e09376df69107e881b5c34d2d37aed333a366b6d941073ec518168e269b87d"),
+       "ort-wasm-simd-threaded.mjs": ("onnxruntime-web@1.22.0/dist/", "30dd851d9c00622940500f71ddd2ff8820c5cb65270816080175b958705385a8"),
+       "ort-wasm-simd-threaded.wasm": ("onnxruntime-web@1.22.0/dist/", "71aef04959c5c1b6de461b6538e2058e306610034a85aad2742d0c7fd4533fe4"),
+       "bundle.min.js": ("@ricky0123/vad-web@0.0.31/dist/", "4b3f72db78dc5f65c0ba9047a9033581e15fe57810a3ac5742aca274d1702e1f"),
+       "vad.worklet.bundle.min.js": ("@ricky0123/vad-web@0.0.31/dist/", "8a48fdc7429948a2fde3d29a84bb1a64c1f67b4ba578ccaa7548b7f989f06a74"),
+       "silero_vad_v6.onnx": ("@ricky0123/vad-web@0.0.31/dist/", "1a153a22f4509e292a94e67d6f9b85e8deb25b4988682b7e174c65279d8788e3")}
+
+
+def call_js():
+    """The hash of the page's half of a call, in its link as in room_page()'s: Cloudflare keeps an old script 4 hours."""
+    with open(os.path.join(APP, "call.js"), "rb") as fh:
+        return hashlib.md5(fh.read()).hexdigest()[:8]
+
+
+def vad_file(name):
+    """One file of VAD, from the cache or fetched into it; None when it cannot be had or is not the pinned one."""
+    at, want = os.path.join(os.path.expanduser("~/.cache/ceteris/vad"), name), VAD[name][1]
+    for fetch in (False, True):
+        try:
+            if fetch:
+                os.makedirs(os.path.dirname(at), mode=0o700, exist_ok=True)
+                with urllib.request.urlopen(VAD_URL + VAD[name][0] + name, timeout=60) as r, open(f"{at}.{threading.get_ident()}", "wb") as fh:
+                    shutil.copyfileobj(r, fh)
+                os.replace(fh.name, at)
+            with open(at, "rb") as fh:
+                data = fh.read()
+            if hashlib.sha256(data).hexdigest() == want:
+                return data
+        except OSError as e:
+            if fetch:
+                print(f"voice detection: {name}: {e}", file=sys.stderr)
+    return None
+
+
+def picture(path, caption=""):
+    """What a call shows Claude of an exhibit: (the picture's type or "", {image, text, caption}). Only files the room
+    itself lists: the page sends the path."""
+    d, _, name = path.partition("/")
+    ok = (d in DIRS and name in ls(d)) or RESULTS_FIG.match(path)
+    full, out = os.path.join(ROOT, path), {}
+    if not ok or not os.path.isfile(full):
+        return "", out
+    ext = path.rsplit(".", 1)[-1].lower()
+    cap = path.rsplit(".", 1)[0] + ".txt"
+    if caption == cap and os.path.isfile(os.path.join(ROOT, cap)):
+        with open(os.path.join(ROOT, cap), encoding="utf-8", errors="replace") as fh:
+            out["caption"] = fh.read(4000)
+    if ext in TEXT:
+        with open(full, encoding="utf-8", errors="replace") as fh:
+            out["text"] = fh.read(12000)
+        return "", out
+    if ext == "pdf":
+        return "image/png", dict(out, image=pdf_png(full, spec_of(path) is not None, 1400))
+    if ext in ("png", "jpg") and os.path.getsize(full) < 4_500_000:  # the API takes 5 MB a picture
+        with open(full, "rb") as fh:
+            return "image/png" if ext == "png" else "image/jpeg", dict(out, image=fh.read())
+    return "", out
 
 
 class Handler(BaseHTTPRequestHandler):  # GET, plus POST for the Claude panel under --claude
@@ -2119,7 +2182,7 @@ class Handler(BaseHTTPRequestHandler):  # GET, plus POST for the Claude panel un
 
     def api_get(self, path, who):
         if path == "/api/hello":
-            return self.send(200, json.dumps(dict(ok=True, role=who[0], who=who[1])).encode(), "application/json")
+            return self.send(200, json.dumps(dict(ok=True, role=who[0], who=who[1], voice=call_js() if who[0] == "owner" and shutil.which("uv") else "")).encode(), "application/json")
         if path == "/api/marks":  # the hosted copy's index.json is the last publish: archive and marks since then (11-21)
             return self.send(200, json.dumps(dict(archived=sorted(archived()), importance=marks(),
                                                   readmarks=readmarks() if who[0] == "owner" else {})).encode(), "application/json")
@@ -2152,9 +2215,13 @@ class Handler(BaseHTTPRequestHandler):  # GET, plus POST for the Claude panel un
         if not who or not may(who[0], path):
             return self.send(403, b"forbidden", "text/plain")
         n = int(self.headers.get("Content-Length") or 0)
-        if n > 100_000:
+        turn = path == "/api/voice/turn"  # a line of JSON, then what was said as 16 kHz PCM16: up to two minutes
+        if n > (4_000_000 if turn else 100_000):
             return self.send(413, b"too large", "text/plain")
-        d = json.loads(self.rfile.read(n) or b"{}")
+        head, _, pcm = self.rfile.read(n).partition(b"\n") if turn else (self.rfile.read(n), b"", b"")
+        d = json.loads(head or b"{}")
+        if path.startswith("/api/voice/"):
+            return self.voice(path[11:], d, pcm)
         if path == "/api/ask" and chat_refused(who[0], d):
             return self.send(403, b"the chat is the owner's", "text/plain")
         if path == "/api/ask" and d.get("plot") and d.get("text"):
@@ -2179,6 +2246,40 @@ class Handler(BaseHTTPRequestHandler):  # GET, plus POST for the Claude panel un
             return self.send(400, b"bad request", "text/plain")
         self.send(200, json.dumps(out).encode(), "application/json")
 
+    def voice(self, what, d, pcm):
+        """The live call (room/call.py): start, ping, wake, stop, end, and turn, which answers with a stream of events."""
+        import call as calls
+        if what == "start":
+            for old in CALLS.values():  # one call at a time: a second tab, or a page reloaded in mid-call, takes over
+                old.end()
+            CALLS.clear()
+            c = calls.Call(HUB, d.get("model") if d.get("model") in ("opus", "sonnet") else "opus", d.get("ctx") or {}, picture)
+            CALLS[c.id] = c
+            return self.send(200, json.dumps(dict(id=c.id)).encode(), "application/json")
+        c = CALLS.get(str(d.get("id")))
+        if c is None or c.over:
+            return self.send(410, b"this call is over", "text/plain")
+        if what == "ping":
+            return self.send(200, json.dumps(c.ping()).encode(), "application/json")
+        if what == "wake":
+            c.wake()
+            return self.send(200, b"{}", "application/json")
+        if what in ("stop", "end"):
+            c.stop(str(d.get("heard") or "")[:2000]) if what == "stop" else c.end()
+            return self.send(200, b"{}", "application/json")
+        if what != "turn" or not isinstance(d.get("plot"), str) or len(pcm) % 2:
+            return self.send(400, b"bad request", "text/plain")
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-cache")
+        self.end_headers()
+        try:
+            for ev in c.turn(d, pcm):
+                self.wfile.write(b"data: " + json.dumps(ev).encode() + b"\n\n")
+                self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError):
+            c.stop()
+
     def do_GET(self):
         path = self.path.split("?")[0]
         # the two icons answer anyone, as Access's Bypass app lets them through with no login: a bookmark's icon fetch
@@ -2200,20 +2301,24 @@ class Handler(BaseHTTPRequestHandler):  # GET, plus POST for the Claude panel un
             return self.send(200, json.dumps(index_now(), ensure_ascii=False).encode(), "application/json")
         if path == "/room":
             return self.send(200, room_page().encode(), "text/html")
+        if HUB is not None and path.startswith("/vad/") and path[5:] in VAD:
+            if (data := vad_file(path[5:])) is None:
+                return self.send(502, b"not available", "text/plain")
+            return self.send(200, data, {"js": "text/javascript", "mjs": "text/javascript", "wasm": "application/wasm"}.get(path.rsplit(".", 1)[-1], "application/octet-stream"))
         if path.startswith("/app/"):
             name = unquote(path[5:])
             if name in os.listdir(APP):  # only files listed in room/site/app/, so no path tricks
                 with open(os.path.join(APP, name), "rb") as fh:
                     return self.send(200, fh.read(), mimetypes.guess_type(name)[0] or "application/octet-stream")
-        small = path.startswith("/th/")  # the small rendering of the same page
-        path = "/png/" + path[4:] if small else path
+        px = 640 if path.startswith("/th/") else 0  # the small rendering of the same page
+        path = "/png/" + path[4:] if px else path
         plain = path.startswith("/png/") and path.endswith(".pdf.plain.png")  # img_url(plain=True): no equation
         png = (".plain.png" if plain else ".png") if path.startswith("/png/") else ""
         rest = unquote(path.split("/", 2)[2]) if path.startswith(("/f/out/", "/png/out/")) else ""
         if rest and RESULTS_FIG.match(rest.removesuffix(png)):
             p = os.path.join(ROOT, rest.removesuffix(png))
             if os.path.isfile(p):  # a results page (results()): the pattern allows one run folder and one file name
-                return self.send(200, pdf_png(p, plain, small), "image/png") if png and p.endswith(".pdf") else \
+                return self.send(200, pdf_png(p, plain, px), "image/png") if png and p.endswith(".pdf") else \
                     self.send(200, open(p, "rb").read(), mimetypes.guess_type(p)[0] or "application/octet-stream")
         parts = path.split("/")  # /f|png/<dir>/<name>: dir must be one of DIRS, name a listed file in it
         if len(parts) == 4 and parts[1] in ("f", "png") and parts[2] in DIRS:
@@ -2222,7 +2327,7 @@ class Handler(BaseHTTPRequestHandler):  # GET, plus POST for the Claude panel un
                 name = name.removesuffix(png)
                 p = os.path.join(ROOT, d, name)
                 if name in ls(d) and os.path.isfile(p):
-                    return self.send(200, pdf_png(p, plain, small), "image/png")
+                    return self.send(200, pdf_png(p, plain, px), "image/png")
             p = os.path.join(ROOT, d, name)
             if not name.startswith(".") and name in ls(d) and os.path.isfile(p):
                 if parts[1] == "png":  # png/<dir>/<x.pdf>.png
@@ -2809,6 +2914,10 @@ def selftest():
         assert got == ["code/clean/n.ipynb", "code/local/10_a_v1.py", "figures/10_a_v1.png", "figures/10_a_v1.txt"], got
         with open(os.path.join(d, "rd", "code", "clean", "n.ipynb")) as fh:
             assert "42" not in fh.read(), "a notebook's saved outputs reached the reader folder"
+    # a live call: the owner's alone, and its files and code are never in the exported site
+    assert may("owner", "/api/voice/turn") and not may("reader", "/api/voice/turn") and not may("reader", "/api/voice/start")
+    assert set(VAD) == {"ort.wasm.min.js", "ort-wasm-simd-threaded.mjs", "ort-wasm-simd-threaded.wasm", "bundle.min.js", "vad.worklet.bundle.min.js", "silero_vad_v6.onnx"}
+    assert picture("../secret.png") == ("", {}) and picture("figures/../../x.png") == ("", {}) and picture("") == ("", {})
     print("selftest ok")
 
 

@@ -2,6 +2,11 @@
 
 One line for each change that asks a project to do something. Fetch updates with `git pull`.
 
+## 2026-12-23
+- 🎙 Talk is now 🎙 Call: a live call with Claude that listens all the time and can be talked over, with open speech models on
+  the room's own machine in place of the browser's. To do: nothing, if `uv` is there; the first call downloads about 4 GB.
+- Plots that share a tag fold into one bundle in the tree. To do: nothing; tags are `.room/tags.tsv`, as before.
+
 ## 2026-12-21
 - The Brief (`/room?brief=`) and its chat column are gone, and so is Purpose · How · Results: each figure's details open
   with its Question (the meeting's words), Method (short bullets) and Conclusion (one sentence, no numbers), from
