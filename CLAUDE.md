@@ -40,3 +40,6 @@ the example room at `/demo/`.
   `PLAYWRIGHT_SKIP_BROWSER_GC=1`. `pkill -f X` over ssh kills its own shell when the command line holds X: write `[X]`-style
   patterns, alone in their ssh. WebKit ignores a `getUserMedia` put on `navigator.mediaDevices`: override the prototype. To test a
   call, feed WAVs through a `MediaStreamDestination` as the microphone.
+- **2026-12-23 — looking at a project changes it.** Symptom: exporting a real project "read only" for screenshots left its
+  `.room/runs.tsv` modified. Root cause: every run of the dashboard, `--export` too, records what each output was made from
+  (`stale()`). To look without touching, run it on a copy of the folder, or restore the file after.
