@@ -29,7 +29,8 @@ const S = { order: store.get("order", "name"), navw: +store.get("navw", 300), si
 let NEXT = 0;
 // the details beside the cards or under them (12-21): Settings' "Details" is Auto, Side or Below; Auto puts them under
 // the cards on a touch screen under 1400 px wide (an iPad, either way up) and in any window under 1100 px
-const below = () => S.detail === "below" || (S.detail === "auto" && (innerWidth < 1100 || (matchMedia("(any-pointer: coarse)").matches && innerWidth < 1400)));
+const phone = () => innerWidth < 700;  // one column (12-23): the list, or what you opened from it, with a way back
+const below = () => phone() || S.detail === "below" || (S.detail === "auto" && (innerWidth < 1100 || (matchMedia("(any-pointer: coarse)").matches && innerWidth < 1400)));
 
 /* ---------- index helpers ---------- */
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -450,9 +451,10 @@ function treeNav() {
   const gs = groupsNow();
   Object.keys(BUN).forEach(k => delete BUN[k]);
   if (S.order === "date") gs.sort((a, b) => newest(b).localeCompare(newest(a)));
-  return `<div class="tree">` + gs.map(g => {
+  let first = true;  // the first group with something to show starts open, and every one while you search
+  const rows = gs.map(g => {
     const ps = sorted(g.plots.filter(pid => P[pid] && shown(pid))); if (!ps.length) return "";
-    const open = S.open["g:" + g.id] ?? (!g.closed || ps.some(isOpen));
+    const open = S.filter || S.tag ? true : S.open["g:" + g.id] ?? (first || ps.some(isOpen)); first = false;
     // the name on a line of its own, its tags and counts under it, so a narrow tree never squeezes it (11-12)
     const leaf = (pid, but) => { const m = tagsHTML(pid, but) + badges(pid);
       return `<div class="leaf ${f && f.pid === pid ? "on" : ""} ${P[pid].archived ? "arch" : ""} ${isRead(pid) ? "seen" : ""}"><input type="checkbox" data-tick="${esc(pid)}" ${isOpen(pid) ? "checked" : ""} title="show beside the open cards">${thumb(pid)}<div class="lb"><span class="ttl" data-sel="${esc(pid)}" title="${esc(title(pid))}">${esc(title(pid))}</span>${m ? `<div class="lm">${m}</div>` : ""}</div></div>`; };
@@ -462,27 +464,29 @@ function treeNav() {
     const kids = g.subs ? g.subs.map(x => { const qs = ps.filter(pid => x.plots.includes(pid)); if (!qs.length) return "";
       const k = `g:${g.id}|${x.t}`; return `<details class="grp sub ${qs.every(isRead) ? "seen" : ""}" data-open="${esc(k)}" ${S.open[k] ?? true ? "open" : ""}><summary><span class="ttl">${esc(x.t)}</span><span class="badge">${qs.length}</span></summary><div class="kids">${leaves(qs, g.id + "|" + x.t)}</div></details>`; }).join("") : leaves(ps, g.id);
     return `<details class="grp ${ps.every(isRead) ? "seen" : ""}" data-open="g:${esc(g.id)}" ${open ? "open" : ""}><summary><span class="ttl">${esc(g.t)}</span><span class="badge">${ps.length}</span></summary><div class="kids">${kids}</div></details>`;
-  }).join("") + `</div>`;
+  }).join("");
+  return `<div class="tree">${rows || `<div class="empty">No ${S.kind === "table" ? "tables" : S.kind === "all" ? "plots or tables" : "plots"} match${S.filter ? ` “${esc(S.filter)}”` : ""}.</div>`}</div>`;
 }
 function navPane() {
   const pin = `<button class="pin" data-min="navmin" title="${S.navmin ? "keep the list open" : "fold the list to the edge; it opens while the mouse is on it"}">${S.navmin ? "»" : "«"}</button>`;
   const opt = (v, t) => `<option value="${v}" ${S.group === v ? "selected" : ""}>${t}</option>`;
   const grp = `<select id="grp">${(I.tasks || []).length ? opt("meeting", "by meeting") : ""}${opt("read", "by read date")}${I.hosted ? "" : opt("script", "by script")}</select>`;
   const ord = `<select id="order"><option value="name" ${S.order === "name" ? "selected" : ""}>by name</option><option value="date" ${S.order === "date" ? "selected" : ""}>newest first</option></select>`;
-  return `<h4>${pin}Plots${grp}${ord}</h4>${S.tag ? `<div class="tagbar">showing ${tagChip(S.tag, " ×")}</div>` : ""}${treeNav()}`;
+  return `<h4>${pin}<span class="pl">Plots</span>${grp}${ord}</h4>${S.tag ? `<div class="tagbar">showing ${tagChip(S.tag, " ×")}</div>` : ""}${treeNav()}`;
 }
 
 // a bundle opened: all its plots as pictures in the middle. A click opens one; its box sets it beside the open cards
 function sheetHTML() {
   const b = BUN[S.sheet], n = S.cards.length;
-  return `<div class="crumb"><b>${esc(b.tag)}</b><span>${b.plots.length} plots</span><span class="spacer"></span><button class="btn ${n ? "pri" : ""}" data-sheet="">${n ? `Show the ${n > 1 ? n + " open plots" : "open plot"}` : "Close"}</button></div>
+  return `<div class="crumb">${phone() ? `<button class="btn" data-list="1">‹ Plots</button>` : ""}<b>${esc(b.tag)}</b><span>${b.plots.length} plots</span><span class="spacer"></span><button class="btn ${n ? "pri" : ""}" data-sheet="">${n ? `Show the ${n > 1 ? n + " open plots" : "open plot"}` : "Close"}</button></div>
     <div class="sheet">${b.plots.map(pid => `<div class="tile ${isRead(pid) ? "seen" : ""} ${isOpen(pid) ? "on" : ""}"><button data-sel="${esc(pid)}" title="${esc(title(pid))}">${thumb(pid)}<span>${esc(title(pid))}</span></button><label title="show beside the open cards"><input type="checkbox" data-tick="${esc(pid)}" data-stay="1" ${isOpen(pid) ? "checked" : ""}> beside</label></div>`).join("")}</div>`;
 }
 // a plot opened from a bundle: the way back, and the bundle's plot before and after it (also ↑ and ↓)
 const around = () => { const k = S.cards.length === 1 && Object.keys(BUN).find(k => BUN[k].plots.includes(S.cards[0].pid)); return k ? { k, b: BUN[k], i: BUN[k].plots.indexOf(S.cards[0].pid) } : null; };  // the bundle of the one open plot
 function crumbHTML() {
   const { k, b, i } = around() || {};
-  return !b ? "" : `<div class="crumb"><button class="btn" data-sheet="${esc(k)}" title="see all ${b.plots.length} plots">▦ ${esc(b.tag)}</button><button class="btn" data-step="-1" title="the plot before (↑)">‹</button><span>${i + 1} of ${b.plots.length}</span><button class="btn" data-step="1" title="the next plot (↓)">›</button></div>`;
+  const list = phone() && S.cards.length ? `<button class="btn" data-list="1">‹ Plots</button>` : "";
+  return !b ? list && `<div class="crumb">${list}</div>` : `<div class="crumb">${list}<button class="btn" data-sheet="${esc(k)}" title="see all ${b.plots.length} plots">▦ ${esc(b.tag)}</button><button class="btn" data-step="-1" title="the plot before (↑)">‹</button><span>${i + 1} of ${b.plots.length}</span><button class="btn" data-step="1" title="the next plot (↓)">›</button></div>`;
 }
 function step(d) {
   const { b, i } = around() || {}; if (!b) return false;
@@ -503,22 +507,24 @@ function render() {
   const keep = ["q"].map(id => { const t = document.getElementById(id); return [id, t ? t.value : "", t && document.activeElement === t]; });
   const at = SCROLL.map(s => { const el = document.querySelector(s); return el ? el.scrollTop : 0; });
   draw(); if (window.CALL && CALL.on) CALL.draw();
+  const u = new URL(location.href); u.search = S.cards.map(c => "open=" + encodeURIComponent(c.pid)).join("&");  // a reload keeps the open plots
+  if (u.href !== location.href) history.replaceState(null, "", u);
   SCROLL.forEach((s, i) => { const el = document.querySelector(s); if (el) el.scrollTop = at[i]; });
   keep.forEach(([id, v, f]) => { const t = document.getElementById(id); if (t && v) t.value = v; if (t && f) t.focus(); });
 }
 function draw() {
-  BELOW = below();
+  BELOW = below(); PHONE = phone();
   document.documentElement.dataset.theme = S.theme;
   document.getElementById("viewbar").innerHTML = `<span>Show ${seg("kind", [["figure", "Figures"], ["table", "Tables"], ["all", "All"]])}</span>
     ${I.hosted ? "" : `<span>View as ${seg("viewer", [["owner", "Owner"], ["collab", "Collaborator"]])}</span>`}<span>${seg("theme", [["light", "Light"], ["dark", "Dark"]])}</span>
     <span title="the details of the open plot: beside the cards, or under them (Auto: under them on an iPad or a narrow window)">Details ${seg("detail", [["auto", "Auto"], ["side", "Side"], ["below", "Below"]])}</span>
     <span class="spacer"></span><span>index read ${esc(I.read)}</span>`;
   document.getElementById("top").innerHTML = `<span class="brand">${esc(I.title)}<small>control room</small></span>
-    <input class="filter" id="filter" placeholder="filter plots…" value="${esc(S.filter)}">${filterMenu()}<span class="spacer"></span>${callBtn()}${pill()}`;
+    <input class="filter" id="filter" type="search" placeholder="find a plot…${phone() ? "" : "  /"}" title="press / to search" value="${esc(S.filter)}">${filterMenu()}<span class="spacer"></span>${callBtn()}${pill()}`;
   document.getElementById("bannerslot").innerHTML = owner() || I.hosted ? "" : `<div class="banner">Collaborator preview: what collaborators would see once this is on the hosted site. No Claude, no Q&A, no script names.</div>`;
   const m = document.getElementById("main"), n = S.cards.length;
   const bl = below();
-  m.className = [S.navmin ? "navmin" : "", S.sidemin ? "sidemin" : "", bl ? "below" : ""].join(" ");
+  m.className = [S.navmin ? "navmin" : "", S.sidemin ? "sidemin" : "", bl ? "below" : "", phone() ? (S.list || !(n || BUN[S.sheet]) ? "phone list" : "phone") : "", BUN[S.sheet] ? "sheeting" : ""].join(" ");
   m.style.setProperty("--navw", S.navw + "px"); m.style.setProperty("--sidew", S.sidew + "px"); m.style.setProperty("--sideh", S.sideh + "px");
   // the cards fill the room column by column, two to a column: the second under the first, the third top right, the
   // fourth bottom right (11-12); a fifth would open a third column
@@ -530,12 +536,14 @@ function draw() {
 }
 
 /* ---------- events ---------- */
-function only(pid) {  // a click on a plot's name: that plot alone (the boxes add plots beside it)
+function only(pid) {
+  S.list = false;  // a click on a plot's name: that plot alone (the boxes add plots beside it)
   S.sheet = null;
   const keep = S.cards.find(c => c.pid === pid);
   S.cards = [keep || newCard(pid)]; S.focus = S.cards[0].id; S.replyTo = "plot"; render();
 }
 function tick(pid, on, stay) {
+  if (on && !stay) S.list = false;
   if (!stay) S.sheet = null;
   if (on) { const c = newCard(pid); S.cards.push(c); S.focus = c.id; }
   else { S.cards = S.cards.filter(c => c.pid !== pid); }
@@ -572,11 +580,12 @@ document.addEventListener("click", e => {
   if (go) { const pid = decodeURIComponent(go.dataset.goto), have = S.cards.find(c => c.pid === pid);
     if (P[pid]) { e.preventDefault(); if (have) { S.focus = have.id; render(); } else tick(pid, true); } return; }
   if (sh) { e.preventDefault(); navigator.clipboard.writeText(sh.href).then(() => { sh.textContent = "✓ copied"; setTimeout(() => { sh.textContent = "🔗"; }, 1500); }, () => window.open(sh.href, "_blank")); return; }
-  const t = e.target.closest("[data-set],[data-sel],[data-axis],[data-reply],[data-ok],[data-split],[data-older],[data-blink],[data-close],[data-archive],[data-issue],[data-ser],[data-tag],[data-min],[data-sheet],[data-step],#freset,#send,#sendnow,#pill,#talk");
+  const t = e.target.closest("[data-set],[data-sel],[data-axis],[data-reply],[data-ok],[data-split],[data-older],[data-blink],[data-close],[data-archive],[data-issue],[data-ser],[data-tag],[data-min],[data-sheet],[data-list],[data-step],#freset,#send,#sendnow,#pill,#talk");
   if (!t) { const n = e.target.closest(".pc[data-node]"); if (n && S.focus !== n.dataset.node) { S.focus = n.dataset.node; S.replyTo = "plot"; render(); } return; }
   if (t.dataset.set) { const [k, v] = t.dataset.set.split("|"); S[k] = v; if (PERSIST.includes(k)) store.set(k, v); render(); }
   else if (t.dataset.axis) { const [id, a, v] = t.dataset.axis.split("|"); setAxis(cardOf(id), a, v); }
-  else if (t.dataset.sheet !== undefined) { e.preventDefault(); S.sheet = t.dataset.sheet || null; render(); const r = document.querySelector(".sheet"); if (r) r.scrollTop = 0; }  // not the fold
+  else if (t.dataset.sheet !== undefined) { e.preventDefault(); S.sheet = t.dataset.sheet || null; S.list = false; render(); const r = document.querySelector(".sheet"); if (r) r.scrollTop = 0; }  // not the fold
+  else if (t.dataset.list) { S.list = true; render(); }
   else if (t.dataset.step) step(+t.dataset.step);
   else if (t.dataset.sel) only(t.dataset.sel);
   else if (t.dataset.split) split(cardOf(t.dataset.split));
@@ -617,6 +626,7 @@ document.addEventListener("input", e => { if (e.target.id === "filter") { S.filt
   const f = document.getElementById("filter"); f.focus(); f.setSelectionRange(at, at); } });
 document.addEventListener("keydown", e => {
   if (e.key === "Escape" && window.CALL && CALL.on) { CALL.end(); return; }
+  if (e.key === "/" && !["TEXTAREA", "INPUT", "SELECT"].includes(e.target.tagName)) { e.preventDefault(); document.getElementById("filter").focus(); return; }
   if (["TEXTAREA", "INPUT", "SELECT"].includes(e.target.tagName)) {
     if (e.key === "Enter" && !e.shiftKey && e.target.id === "q") { e.preventDefault(); document.getElementById("send").click(); } return; }
   if (["ArrowUp", "ArrowDown"].includes(e.key) && !S.sheet && step(e.key === "ArrowUp" ? -1 : 1)) { e.preventDefault(); return; }
@@ -626,7 +636,8 @@ document.addEventListener("keydown", e => {
   const i = avail.indexOf(c.v[a]); setAxis(c, a, avail[(i + (e.key === "ArrowRight" ? 1 : -1) + avail.length) % avail.length]);
 });
 let BELOW = null;  // Auto: a turn of the iPad or a narrower window moves the details
-window.addEventListener("resize", () => { if (I && below() !== BELOW) { BELOW = below(); render(); } });
+let PHONE = null;
+window.addEventListener("resize", () => { if (I && (below() !== BELOW || phone() !== PHONE)) { BELOW = below(); PHONE = phone(); render(); } });
 window.addEventListener("resize", () => document.querySelectorAll(".pv[data-pv]").forEach(pv => { const c = cardOf(pv.dataset.pv); if (c && c.z) zoomTo(pv, c.z); }));
 document.addEventListener("pointerdown", e => {  // a grip beside a side panel sets its width; kept per browser
   const g = e.target.dataset && e.target.dataset.grip; if (!g) return;
