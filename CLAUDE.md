@@ -24,3 +24,19 @@ the example room at `/demo/`.
   in `pdf_png`, PNGs saved at 400 dpi in `make.py`, and image URLs now carry time, size and (for PDFs) the dpi. To check,
   screenshot with a fresh headless Chrome at `--force-device-scale-factor=2`: your own browser may show a cached copy.
   Rerunning `make.py` with a newer matplotlib also rewrites untouched figures; restore those with `git checkout`.
+- **2026-12-23 — a live call in place of the browser's speech.** Symptom: Talk was turn by turn, could not be talked over, and
+  did not work at all in most Chromium browsers. Root cause: `SpeechRecognition` listens for one utterance, in one language, only
+  where the browser's maker runs a speech service, and is deaf while the page speaks. Fix: `room/site/app/call.js` (voice
+  detection and playback), `room/call.py` (one Claude session per call), `room/voice.py` (Whisper and Kokoro; ends by itself).
+  Measured from the end of speech to the first sound, over ssh to a GPU server: 2.6 to 3.1 s (0.4 silence, 0.4 upload,
+  0.5 to 0.7 hearing, 1.4 Claude and voice). No framework: Pipecat, LiveKit and the like solve calls over lossy networks, and
+  Claude would still be a step of our own. Not tested: a real microphone beside real loudspeakers (echo).
+- **2026-12-23 — what the call's tests caught, worth keeping.** (1) The echo check compared your words with the whole answer, so
+  repeating the plot's words was dropped as echo: compare only with the sentence sounding when you began. (2) Every new question
+  told Claude it had been interrupted: only a turn that broke into a sounding answer says so. (3) 650 ms of silence cost
+  time and still cut slow questions: 400 ms, and words that come before the answer sounds join the same question.
+  (4) `torch` unpinned pulled a second CUDA set (minutes to install): 2.9.1 shares CUDA 12 with ctranslate2.
+- **2026-12-23 — testing traps.** `playwright install` deletes browser builds that other tools use: set
+  `PLAYWRIGHT_SKIP_BROWSER_GC=1`. `pkill -f X` over ssh kills its own shell when the command line holds X: write `[X]`-style
+  patterns, alone in their ssh. WebKit ignores a `getUserMedia` put on `navigator.mediaDevices`: override the prototype. To test a
+  call, feed WAVs through a `MediaStreamDestination` as the microphone.
