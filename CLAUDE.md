@@ -1,6 +1,7 @@
 # Ceteris
 
-Ceteris, the shared research-room engine (`room/`), its landing page (`landing/`) and the made-up example (`example/`).
+Ceteris, the shared research-room engine (`room/`), its landing page (`landing/`), the made-up example (`example/`) and the Mac app
+(`app/`: a window on the same page and server; `app/install.sh` puts it in `/Applications`).
 Run `tools/pre-push` (all tests, plus the clean check: no personal names in files or commit messages) before every
 push; it is installed as the git hook. The public site (`tools/site.sh --deploy`) is the landing page at the root and
 the example room at `/demo/`.
@@ -48,3 +49,17 @@ the example room at `/demo/`.
   that for someone's edit and never restarted it. Fix: that one file is left out of the check and put back before the pull; any
   other edited file still holds the room back (both in `tools/room-scripts-test.sh`). The rooms of one server share the engine's
   clone, so a pushed launcher reaches a stuck room as soon as another room pulls.
+- **2026-12-24 — a Mac app after all.** On 12-23 it was turned down because the page already has the microphone. That missed the cost of
+  starting: a long command, a second address with a token, a room left running. Why a web view and not a launcher that opens the
+  browser: the start and stop code is the same, and the token would pass through the browser's history. Tested in a `WKWebView`: the
+  whole call, talking over it included, and on real loudspeakers at 31% volume the answer did not interrupt itself (cancellation took
+  9 dB off its echo; without it the voice detection did not fire either, so louder sound is still open).
+- **2026-12-24 — traps of the web view.** (1) `navigator.mediaDevices` is missing unless the app bundle has
+  `NSMicrophoneUsageDescription`. (2) `getUserMedia` neither asks nor fails while the page is off screen: it waits. (3) A hidden page's
+  timers run once a second.
+- **2026-12-24 — the room hung for minutes at a start.** Symptom: `uv run --with claude-agent-sdk` sat silent, and stopping it made the next
+  one start over. Root cause: the SDK is not pinned, has a new release most days, and is a 145 MB download (4 min 23 s here). Fix, in the
+  app only: `app/room.sh` starts on the version noted in `~/.cache/ceteris/sdk` and fetches the newest behind it.
+  A room started by hand still waits.
+- **2026-12-24 — killing the room leaves the speech process.** `voice.py` has a session of its own, on purpose, so `app/room.sh` lists the
+  room's whole process tree before it kills it. A speech process that another room started is not in that tree and stays.

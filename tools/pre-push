@@ -10,6 +10,7 @@ python3 room/dashboard.py --selftest > /dev/null
 python3 room/agent.py --selftest > /dev/null
 python3 room/call.py --selftest > /dev/null  # a scripted call: talking over the answer, a pause, a cough, its own echo
 tools/room-scripts-test.sh > /dev/null  # the server launchers, against stub tmux, uv and cloudflared
+tools/app-test.sh > /dev/null 2>&1 || { echo "pre-push: tools/app-test.sh failed" >&2; exit 1; }  # the Mac app: what quitting leaves running
 if command -v node > /dev/null; then node tools/qa-function-test.mjs > /dev/null; fi  # the shared site's Q&A forwarder
 if command -v node > /dev/null; then node tools/md-link-test.mjs > /dev/null; fi  # card text: only ?open= links render
 if command -v node > /dev/null; then node tools/meeting-test.mjs > /dev/null; fi  # the tree by meeting: numbering, task order, which task a plot goes to

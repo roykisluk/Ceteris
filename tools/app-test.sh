@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# The Mac app's parts with logic: app/room.sh against a stub uv (what is left running once the app is gone), and, where
+# there is a Swift compiler, the app's own checks.   usage: tools/app-test.sh (pre-push runs it)
+set -u
+SB=$(mktemp -d) SRC=$(cd "$(dirname "$0")/.." && pwd); trap 'rm -rf "$SB"' EXIT; cd "$SB"; mkdir bin
+fails=0; ok() { if eval "$1"; then echo "PASS $2"; else echo "FAIL $2"; fails=1; fi; }
+up() { kill -0 "$(cat "$1")" 2>/dev/null; }
+soon() { for _ in $(seq 60); do eval "$1" && return 0; sleep 0.1; done; return 1; }  # within 6 s
+# the stub room: like the real one it starts a speech process in a session of its own, which outlives a plain kill of the room
+cat > bin/uv <<EOF
+#!/bin/sh
+case "\$*" in *__version__*) sleep 0.3; echo 9.9.9; exit ;; esac
+echo "\$*" > $SB/args
+[ -f $SB/broken ] && { echo "no figures/ or tables/ here" >&2; exit 3; }
+python3 -c 'import subprocess; subprocess.Popen(["sh", "-c", "echo \$\$ > $SB/voice; sleep 60 & echo \$! > $SB/models; wait"], start_new_session=True)'  # an orphan already: not ours to find
+python3 - <<'PY' &
+import subprocess, os
+open("$SB/room", "w").write(str(os.getpid()))
+subprocess.Popen(["sh", "-c", "echo \$\$ > $SB/voice2; sleep 60 & echo \$! > $SB/models2; wait"], start_new_session=True).wait()
+PY
+wait
+EOF
+chmod +x bin/uv; mkfifo in
+run() { HOME=$SB PATH=$SB/bin:$PATH sh "$SRC/app/room.sh" "$SB/engine" "$SB/my project" 8766 "$@"; }
+run < in > out 2>&1 & w=$!; exec 9> in
+ok 'soon "[ -s models2 ] && [ -s models ]"' "room: it starts"
+ok 'grep -q "engine/room/dashboard.py --project $SB/my project --port 8766 --claude" args' "room: the project, the port and the Claude panel"
+ok 'grep -q -- "--with claude-agent-sdk python" args && soon "grep -qx 9.9.9 .cache/ceteris/sdk"' "room: the first start takes the newest SDK and notes which one it was"
+exec 9>&-  # the app quits, or is killed: its end of the pipe closes
+ok 'soon "! up room && ! up voice2 && ! up models2"' "quit: the room, its speech process and that one's child end"
+ok 'up models' "quit: a speech process some other room started is left alone"
+ok 'soon "! kill -0 $w 2>/dev/null"' "quit: the script itself ends"
+kill "$(cat models)" 2>/dev/null
+run < <(sleep 1) > out 2>&1
+ok 'grep -q -- "--with claude-agent-sdk==9.9.9 python" args' "room: later starts take that one, already here, and never wait for a download"
+touch broken; run < <(sleep 3) > out 2>&1; rc=$?
+ok '[ $rc -eq 3 ] && grep -q "no figures" out' "a room that does not start: its exit code and its message come through at once"
+if command -v swiftc > /dev/null; then
+  ok 'swiftc -swift-version 6 -parse-as-library -o ceteris "$SRC/app/Ceteris.swift" && ./ceteris --selftest' "app: it compiles and its own checks pass"
+fi
+exit $fails

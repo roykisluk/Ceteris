@@ -136,6 +136,17 @@ call ever downloads the speech models (about 4 GB); a call after a break waits s
 - **What stays running**: `room/voice.py`, which holds the speech models (about 4 GB on the GPU, and `~/.gpu.lock`) and ends by
   itself five minutes after the last word. To stop it at once: `pkill -f room/voice.py`. Its log: `~/.cache/ceteris/voice.log`.
 
+## The Mac app (optional)
+`app/install.sh PROJECT ...` builds `Ceteris.app` and puts it in `/Applications`, for the Mac it runs on. It needs Xcode's command line tools,
+`uv` and poppler. Click it and the last project's room opens in its own window, Claude panel and call included; the menu in the
+title strip (or ⌘1, ⌘2, …) switches projects, and Open Folder… adds one.
+- It runs one room at a time, on port 8766, from this clone: `git pull` updates the room, and `app/install.sh` the app itself.
+- Quitting, or closing the window, ends the room, a call and the speech process it started; a crash does too. Nothing starts at login.
+- macOS asks for the microphone at the first call, once. Signed with an Apple developer identity, if the Mac has one, it is not asked again
+  after a rebuild.
+- The launch token stays in memory: it is in no address, log or file.
+- It opens with the last Claude SDK that worked and fetches a newer one meanwhile, so only the first start waits for that download.
+
 ## Updating
 `git pull` in your clone. `CHANGELOG.md` has one line for each change that asks you to do something.
 

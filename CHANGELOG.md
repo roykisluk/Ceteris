@@ -2,6 +2,9 @@
 
 One line for each change that asks a project to do something. Fetch updates with `git pull`.
 
+## 2026-12-24
+- A Mac app: `app/install.sh PROJECT ...` puts it in `/Applications`; it starts and ends the room by itself. To do: nothing, it is optional.
+
 ## 2026-12-23
 - 🎙 Talk is now 🎙 Call: a live call with Claude that listens all the time and can be talked over, with open speech models on
   the room's own machine in place of the browser's. To do: nothing, if `uv` is there; the first call downloads about 4 GB.
