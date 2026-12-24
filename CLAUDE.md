@@ -74,3 +74,6 @@ the example room at `/demo/`.
   reader for all four (`pdf_text`), its text on disk (`text.db`), `read_ahead()` with several at once, one build for all who wait
   (`index_json`), and a count on the page (`/reading`). `tools/index-cache-test.py` holds the index to the one made without the cache.
   Lesson: the example has nine plots; try a change to a start on a copy of a big project (`cp -c` copies one in seconds on a Mac).
+- **2026-12-24 — a check copy taken for the real app.** Symptom: the owner's first real call went into a throwaway copy of a project. Root cause: a
+  check copy of the Mac app looks just like the app, and it was brought to the front while they were at the Mac. Fix: give a check copy
+  another window title, keep it behind, and quit it as soon as the look is done. A quit that comes back "User canceled" means someone is using it.
