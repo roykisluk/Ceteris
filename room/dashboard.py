@@ -739,15 +739,12 @@ def readmark(pid, stamp, path=READMARKS):
     return True
 
 
-# The owner's importance mark in the room (10-21): how key a figure is to its task (.room/tasks.tsv), not overall; Claude
-# sets it at each read-back and --labels-todo lists the figures still without one.
+# The owner's importance mark in the room (10-21): how key a figure is to its task (.room/tasks.tsv), not overall. Set by
+# hand in the room only: Claude writes none and --labels-todo asks for none (the owner, 12-24).
 # .room/importance.tsv, "<plot id>\t<!, !! or !!!>\t<date>", one line per member of a family, as archived.tsv; the
 # card's button cycles it and the card and the tree show it, collaborators too.
 IMPORTANCE = os.path.join(DATA, "importance.tsv")
 MARKS = ("!", "!!", "!!!")
-
-
-MARKS_FROM = str(CFG.get("marks_from", ""))  # Claude marks every figure read since this date (10-21); absent: every read counts
 
 
 def task_of(p, ts=None):
@@ -1254,8 +1251,7 @@ def check():
 def labels_todo():
     """The room's words still to write, as JSON lines: each figure without a What is this? line (plot: the id to write
     it under, a family's main member), each without a tag (.room/tags.tsv; every figure carries one, 10-20) and
-    each family whose chips show a file-name token (.room/options.tsv), and each figure read since the 23rd sitting
-    without an importance mark to its task (.room/importance.tsv; Claude sets it at read-back, 10-21)."""
+    each family whose chips show a file-name token (.room/options.tsv). Importance marks are the owner's alone (12-24)."""
     for pid, p in sorted(index_now()["plots"].items()):
         if p["kind"] != "figure" or p["archived"] or all("superseded" in f["flags"] for f in p["files"].values()):
             continue  # what the room hides by default: archived, and older drawings only
@@ -1265,8 +1261,6 @@ def labels_todo():
         if not p.get("tags"):
             print(json.dumps(dict(plot=(p.get("members") or [pid])[0], why="tag", title=p["title"], read=p["read"],
                                   script=p["script"]), ensure_ascii=False))
-        if not p.get("importance") and p["read"] >= MARKS_FROM and (t := task_of(p)):
-            print(json.dumps(dict(plot=pid, why="importance", task=t, title=p["title"], read=p["read"]), ensure_ascii=False))
         if p.get("unnamed"):
             print(json.dumps(dict(plot=pid, why="chips", nn=p["nn"], tokens=p["unnamed"], axes=p["axes"][:3],
                                   files=sorted(f["path"] for f in p["files"].values() if f["newest"])[:6]), ensure_ascii=False))
@@ -2876,6 +2870,15 @@ def selftest():
             assert r.returncode == 1 and f"'{key}' in .room/config.toml must be" in r.stderr and "Traceback" not in r.stderr, (key, r.stderr)
         conf("floor = 2026-01-02\n")
         assert run("--project", d, "--export", out).returncode == 0
+        # --labels-todo: a figure with a task and no importance mark is asked for its What is this? line, never for the mark (12-24)
+        for f, row in (("tasks.tsv", "Raise\t2026-01-02\tMain\n"), ("tags.tsv", "figures/10_a.png\tMain\n")):
+            with open(os.path.join(d, ".room", f), "w") as fh:
+                fh.write(row)
+        r = run("--project", d, "--labels-todo"); assert r.returncode == 0, r.stderr
+        why = [x["why"] for x in map(json.loads, r.stdout.splitlines()) if x["plot"].startswith("figures/10_a")]
+        assert why == ["what is this"], why
+        for f in ("tasks.tsv", "tags.tsv"):
+            os.remove(os.path.join(d, ".room", f))
         # an abbreviated option is refused: project.py would not read it, and the current folder would be exported (F2)
         r = run("--proj", d, "--export", out)
         assert r.returncode == 2 and "--proj" in r.stderr, r.stderr
