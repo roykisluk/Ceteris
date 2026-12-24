@@ -57,6 +57,7 @@ final class Room: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageH
     var state = State.choosing
     var project: String?
     var projects: [String] { didSet { store.set(projects, forKey: "projects") } }
+    var titles: [String: String] { didSet { store.set(titles, forKey: "titles") } }  // each project's own title, by path, as its page gave it
     @ObservationIgnored private let store: UserDefaults
     @ObservationIgnored let web: WKWebView
     @ObservationIgnored private var running: (task: Process, input: Pipe)?
@@ -65,6 +66,7 @@ final class Room: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageH
     init(_ store: UserDefaults = .standard) {
         self.store = store
         projects = store.stringArray(forKey: "projects") ?? []
+        titles = store.dictionary(forKey: "titles") as? [String: String] ?? [:]
         let c = WKWebViewConfiguration()
         c.mediaTypesRequiringUserActionForPlayback = []
         c.applicationNameForUserAgent = "CeterisApp"  // call.js words a blocked microphone by it
@@ -75,6 +77,8 @@ final class Room: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageH
         web.allowsBackForwardNavigationGestures = true
         c.userContentController.add(self, name: "theme")
         wear(store.string(forKey: "theme") ?? "")
+        let last = store.double(forKey: "zoom")
+        zoom(last > 0 ? last : 1)
         if let last = store.string(forKey: "last"), projects.contains(last) { open(last) }
     }
 
@@ -90,7 +94,7 @@ final class Room: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageH
 
     /// Another project in place of this one, asked about first when that would cut something off.
     func change(to path: String) {
-        Task { if await mayClose("Switch to \(name(path))?", "Switch") { open(path) } }
+        Task { if await mayClose("Switch to \(title(path))?", "Switch") { open(path) } }
     }
 
     /// True at once unless a call or an answer is under way: then it is the person's answer to a sheet.
@@ -199,7 +203,21 @@ final class Room: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageH
         wear(theme)
     }
 
+    /// One zoom for every project, kept for the next start.
+    func zoom(_ to: Double) {
+        web.pageZoom = min(3, max(0.5, to))
+        store.set(web.pageZoom, forKey: "zoom")
+    }
+
+    /// The project's title, as its page shows it; the folder's name until it has opened once.
+    func title(_ path: String?) -> String { path.map { titles[$0] ?? ($0 as NSString).lastPathComponent } ?? "" }
+
     // MARK: the page
+    func webView(_ w: WKWebView, didFinish n: WKNavigation!) {
+        w.evaluateJavaScript("document.documentElement.dataset.room || ''") { [self] v, _ in
+            if let t = v as? String, !t.isEmpty, state == .open, let p = project, titles[p] != t { titles[p] = t }
+        }
+    }
     private func ours(_ u: URL?) -> Bool { u?.host == "127.0.0.1" && u?.port == port }
     private func outside(_ u: URL?) { if let u, ["http", "https"].contains(u.scheme) || u.absoluteString == microphoneSettings { NSWorkspace.shared.open(u) } }
 
@@ -249,20 +267,18 @@ struct Page: NSViewRepresentable {
     func updateNSView(_ v: WKWebView, context: Context) {}
 }
 
-func name(_ path: String) -> String { (path as NSString).lastPathComponent }
-
 /// The projects, for the menu in the title bar and the one in the menu bar.
 struct ProjectItems: View {
     let room: Room
     var keys = false
     var body: some View {
         ForEach(Array(room.projects.enumerated()), id: \.element) { i, p in
-            let b = Toggle(name(p), isOn: Binding(get: { p == room.project }, set: { _ in if p != room.project { room.change(to: p) } }))
+            let b = Toggle(room.title(p), isOn: Binding(get: { p == room.project }, set: { _ in if p != room.project { room.change(to: p) } }))
             if keys, i < 9 { b.keyboardShortcut(KeyEquivalent(Character("\(i + 1)"))) } else { b }
         }
         Divider()
         if keys { Button("Open Folder…") { room.add() }.keyboardShortcut("o") } else { Button("Open Folder…") { room.add() } }
-        if let p = room.project, room.projects.contains(p) { Button("Remove \(name(p)) from This List") { room.forget(p) } }
+        if let p = room.project, room.projects.contains(p) { Button("Remove \(room.title(p)) from This List") { room.forget(p) } }
     }
 }
 
@@ -285,10 +301,10 @@ struct Main: View {
         Group {
             switch room.state {
             case .open: Page(web: room.web)
-            case .starting: Starting(name: name(room.project ?? ""))
+            case .starting: Starting(name: room.title(room.project))
             case .failed(let why):
                 ContentUnavailableView {
-                    Text("\(name(room.project ?? "")) did not open")
+                    Text("\(room.title(room.project)) did not open")
                 } description: { Text(why).textSelection(.enabled) } actions: {
                     Button("Try Again") { if let p = room.project { room.open(p) } }.keyboardShortcut(.defaultAction)
                     Button("Open Folder…") { room.add() }
@@ -297,17 +313,17 @@ struct Main: View {
                 ContentUnavailableView {
                     Text("Choose a project")
                 } description: { Text("A folder with a figures or a tables folder in it.") } actions: {
-                    ForEach(room.projects, id: \.self) { p in Button(name(p)) { room.open(p) }.help(p) }
+                    ForEach(room.projects, id: \.self) { p in Button(room.title(p)) { room.open(p) }.help(p) }
                     Button("Open Folder…") { room.add() }
                 }
             }
         }
         .frame(minWidth: 700, maxWidth: .infinity, minHeight: 480, maxHeight: .infinity)
         .background(WindowHook())
-        .navigationTitle(room.project.map(name) ?? "Ceteris")
+        .navigationTitle(room.project.map(room.title) ?? "Ceteris")
         .toolbar {
             ToolbarItem(placement: .navigation) {
-                Menu(room.project.map(name) ?? "Projects") { ProjectItems(room: room) }.help("Switch project")
+                Menu(room.project.map(room.title) ?? "Projects") { ProjectItems(room: room) }.help("Switch project")
             }
         }
         .toolbar(removing: .title)
@@ -336,9 +352,9 @@ struct Ceteris: App {
                 CommandGroup(before: .toolbar) {
                     Button("Back") { room.web.goBack() }.keyboardShortcut("[")
                     Button("Reload") { room.web.reload() }.keyboardShortcut("r")
-                    Button("Actual Size") { room.web.pageZoom = 1 }.keyboardShortcut("0")
-                    Button("Zoom In") { room.web.pageZoom *= 1.1 }.keyboardShortcut("+")
-                    Button("Zoom Out") { room.web.pageZoom /= 1.1 }.keyboardShortcut("-")
+                    Button("Actual Size") { room.zoom(1) }.keyboardShortcut("0")
+                    Button("Zoom In") { room.zoom(room.web.pageZoom * 1.1) }.keyboardShortcut("+")
+                    Button("Zoom Out") { room.zoom(room.web.pageZoom / 1.1) }.keyboardShortcut("-")
                     Divider()
                 }
             }
@@ -358,7 +374,8 @@ struct Ceteris: App {
     precondition(warning(call: true, answer: "idle") == "This ends the call." && warning(call: true, answer: "writing") == "This ends the call.")
     for st in ["thinking", "writing", "waiting"] { precondition(warning(call: false, answer: st)?.hasPrefix("Claude is still working") == true) }
     // removing the open project from the list leaves it open
-    let suite = "ceteris-selftest-\(getpid())", store = UserDefaults(suiteName: suite)!
+    let suite = "ceteris-selftest", store = UserDefaults(suiteName: suite)!  // one name: macOS leaves an emptied file behind
+    store.removePersistentDomain(forName: suite)
     defer { store.removePersistentDomain(forName: suite) }
     store.set(["/a", "/b"], forKey: "projects")
     precondition(look("dark") == .darkAqua && look("light") == .aqua && look("auto") == nil && look("") == nil)
@@ -371,6 +388,18 @@ struct Ceteris: App {
     (room.project, room.state) = ("/a", .open)
     room.forget("/a")
     precondition(room.projects == ["/b"] && store.stringArray(forKey: "projects") == ["/b"] && room.project == "/a" && room.state == .open)
+    // the zoom of the last time, for every project, within what can still be read
+    let kept = Room(store)
+    precondition(kept.web.pageZoom == 1)
+    kept.zoom(1.5)
+    precondition(kept.web.pageZoom == 1.5 && Room(store).web.pageZoom == 1.5)
+    kept.zoom(99); precondition(Room(store).web.pageZoom == 3)
+    kept.zoom(0.01); precondition(Room(store).web.pageZoom == 0.5)
+    store.set(0, forKey: "zoom"); precondition(Room(store).web.pageZoom == 1)
+    // a project goes by its own title once it has opened, by its folder's name until then
+    precondition(kept.title("/x/folder") == "folder")
+    kept.titles["/x/folder"] = "A Study of Wages"
+    precondition(kept.title("/x/folder") == "A Study of Wages" && Room(store).title("/x/folder") == "A Study of Wages")
     print("selftest ok")
 }
 

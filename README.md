@@ -153,6 +153,8 @@ call ever downloads the speech models (about 4 GB); a call after a break waits s
 `app/install.sh PROJECT ...` builds `Ceteris.app` and puts it in `/Applications`, for the Mac it runs on. It needs Xcode's command line tools,
 `uv` and poppler. Click it and the last project's room opens in its own window, Claude panel and call included; the menu in the
 title strip (or ⌘1, ⌘2, …) switches projects, and Open Folder… adds one.
+- The window goes by the project's `title` (`.room/config.toml`), and by its folder's name until it has opened once. The zoom (⌘+, ⌘-, ⌘0) and
+  the theme are kept for the next start, one for all projects.
 - It runs one room at a time, on port 8766, from this clone: `git pull` updates the room, and `app/install.sh` the app itself.
 - Quitting, or closing the window, ends the room, a call and the speech process it started; a crash does too. While a call is on or Claude
   is answering, it asks first, as it does before a switch to another project. Nothing starts at login.

@@ -1883,13 +1883,14 @@ def room_page(live=True):
     """The room's page, its app.css, app.js and theme.js links carrying each file's hash: a tab opened before a change cannot
     keep the old stylesheet (seen once, 10-15), nor Cloudflare's 4-hour copy of the old script on the web room,
     which hid the Takeaways button there (10-20). Served by do_GET and written by export(),
-    which leaves out data-room: only a room shares the choice of light or dark with other rooms (theme.js)."""
+    which leaves out data-room: only a room shares the choice of light or dark with other rooms (theme.js). It
+    holds the project's title, which the Mac app shows in its window."""
     with open(os.path.join(APP, "index.html"), encoding="utf-8") as fh:
         page = fh.read()
     for f in ("app.css", "app.js", "theme.js"):
         with open(os.path.join(APP, f), "rb") as fh:
             page = page.replace(f'"app/{f}"', f'"app/{f}?v={hashlib.md5(fh.read()).hexdigest()[:8]}"')
-    return (page.replace('<html ', '<html data-room="1" ', 1) if live else page).replace("__NAME__", html.escape(NAME))
+    return (page.replace('<html ', f'<html data-room="{html.escape(TITLE)}" ', 1) if live else page).replace("__NAME__", html.escape(NAME))
 
 
 def export(out):
@@ -3071,6 +3072,12 @@ def selftest():
     assert may("owner", "/api/voice/turn") and not may("reader", "/api/voice/turn") and not may("reader", "/api/voice/start")
     assert set(VAD) == {"ort.wasm.min.js", "ort-wasm-simd-threaded.mjs", "ort-wasm-simd-threaded.wasm", "bundle.min.js", "vad.worklet.bundle.min.js", "silero_vad_v6.onnx"}
     assert picture("../secret.png") == ("", {}) and picture("figures/../../x.png") == ("", {}) and picture("") == ("", {})
+    global TITLE
+    real, TITLE = TITLE, 'Wages & "jobs"'
+    try:
+        assert '<html data-room="Wages &amp; &quot;jobs&quot;" lang="en"' in room_page() and "data-room" not in room_page(live=False)
+    finally:
+        TITLE = real
     print("selftest ok")
 
 
