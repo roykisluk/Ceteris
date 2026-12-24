@@ -6,6 +6,9 @@ Run `tools/pre-push` (all tests, plus the clean check: no personal names in file
 push; it is installed as the git hook. The public site (`tools/site.sh --deploy`) is the landing page at the root and
 the example room at `/demo/`.
 
+Check copies of the Mac app always use the id `local.ceteris.check` (macOS puts it on desktop 2): launch once with `open -g`, never
+activate it or move its window, quit it when done.
+
 ## Lesson log
 - **2026-11-27 — data-site wording removed; example room public.** Symptom: the repo and site described where the
   results came from, unfit for a public link. Root cause: the engine was written for one project and hard-coded that
