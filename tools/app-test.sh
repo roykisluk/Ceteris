@@ -35,6 +35,17 @@ run < <(sleep 1) > out 2>&1
 ok 'grep -q -- "--with claude-agent-sdk==9.9.9 python" args' "room: later starts take that one, already here, and never wait for a download"
 touch broken; run < <(sleep 3) > out 2>&1; rc=$?
 ok '[ $rc -eq 3 ] && grep -q "no figures" out' "a room that does not start: its exit code and its message come through at once"
+# app/install.sh with every command that builds, asks or changes something stubbed (rm and ditto too): what it does to an open app
+mkdir inst; for c in swift swiftc iconutil security codesign ditto rm defaults open sleep; do printf '#!/bin/sh\necho "%s $*" >> %s/did\n' $c "$SB" > inst/$c; done
+printf '#!/bin/sh\n[ -f %s/open ]\n' "$SB" > inst/pgrep
+printf '#!/bin/sh\necho "osascript $*" >> %s/did\n[ -f %s/busy ] && exit 1\nrm=/bin/rm; $rm -f %s/open\n' "$SB" "$SB" "$SB" > inst/osascript; chmod +x inst/*
+inst() { : > did; TMPDIR=$SB PATH=$SB/inst:$PATH sh "$SRC/app/install.sh" > said 2>&1; }
+touch open; inst; rc=$?
+ok '[ $rc -eq 0 ] && [ "$(grep -oE "^(osascript|rm -rf /App|ditto|open -g)" did | tr "\n" ,)" = "osascript,rm -rf /App,ditto,open -g," ]' "install: an open app is asked to quit, replaced, and opened again behind"
+inst; rc=$?
+ok '[ $rc -eq 0 ] && grep -q "^ditto" did && ! grep -qE "^(osascript|open)" did' "install: a closed app is replaced and stays closed"
+touch open busy; inst; rc=$?
+ok '[ $rc -ne 0 ] && ! grep -qE "^(rm -rf /App|ditto|open|defaults)" did && grep -q "in use" said' "install: a refused quit changes nothing, and says so"
 if command -v node > /dev/null; then ok '(cd "$SRC" && node tools/app-test.mjs)' "page: what the app asks before closing, and the blocked microphone"; fi
 if command -v swiftc > /dev/null; then
   ok 'swiftc -swift-version 6 -parse-as-library -o ceteris "$SRC/app/Ceteris.swift" && ./ceteris --selftest' "app: it compiles and its own checks pass"

@@ -155,7 +155,8 @@ call ever downloads the speech models (about 4 GB); a call after a break waits s
 title strip (or ⌘1, ⌘2, …) switches projects, and Open Folder… adds one.
 - The window goes by the project's `title` (`.room/config.toml`), and by its folder's name until it has opened once. The zoom (⌘+, ⌘-, ⌘0) and
   the theme are kept for the next start, one for all projects.
-- It runs one room at a time, on port 8766, from this clone: `git pull` updates the room, and `app/install.sh` the app itself.
+- It runs one room at a time, on port 8766, from this clone: `git pull` updates the room, and `app/install.sh` the app itself
+  (it asks an open Ceteris to quit and opens it again; during a call or an answer you can refuse, and nothing changes).
 - Quitting, or closing the window, ends the room, a call and the speech process it started; a crash does too. While a call is on or Claude
   is answering, it asks first, as it does before a switch to another project. Nothing starts at login.
 - Remove … from This List takes a project off the list only: if it is open, it stays open.
