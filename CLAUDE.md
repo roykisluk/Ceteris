@@ -43,3 +43,8 @@ the example room at `/demo/`.
 - **2026-12-23 — looking at a project changes it.** Symptom: exporting a real project "read only" for screenshots left its
   `.room/runs.tsv` modified. Root cause: every run of the dashboard, `--export` too, records what each output was made from
   (`stale()`). To look without touching, run it on a copy of the folder, or restore the file after.
+- **2026-12-24 — a web room stuck on an old version for two days.** Symptom: one of two rooms never restarted after a push and
+  fell behind its project. Root cause: the room rewrites the tracked `.room/runs.tsv` as it starts, and `room-server.sh` took
+  that for someone's edit and never restarted it. Fix: that one file is left out of the check and put back before the pull; any
+  other edited file still holds the room back (both in `tools/room-scripts-test.sh`). The rooms of one server share the engine's
+  clone, so a pushed launcher reaches a stuck room as soon as another room pulls.

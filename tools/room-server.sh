@@ -2,7 +2,8 @@
 # A project's Claude room on a server (dashboard.py --claude --public HOST), reached through the tunnel that
 # room-tunnel.sh keeps up. Cron runs this every 5 minutes. It starts the room in tmux NAME when that session is gone,
 # and restarts it when the clone's main or the engine has moved and the room is idle: no tracked file edited (the
-# room's edits reach main through its commit card), and no Claude run in the clone, unless the run is over 6 hours old.
+# room's edits reach main through its commit card) but .room/runs.tsv, the record the room itself rewrites, and no
+# Claude run in the clone, unless the run is over 6 hours old.
 #   */5 * * * * $HOME/ResearchRoom/tools/room-server.sh CLONE NAME ENV_FILE HOST PORT >> $HOME/.cache/NAME.log 2>&1
 # CLONE: a clone of the project kept for the room alone. ENV_FILE holds ACCESS_AUD, the tag of the Access app that
 # covers HOST, and for the shared site's Q&A QA_SERVICE_ID and PAGES_AUD. HOST: the room's address, a public hostname of the tunnel pointing at http://127.0.0.1:PORT.
@@ -12,6 +13,7 @@ clone=$1 name=$2 env=$3 host=$4 port=$5
 engine=$(cd "$(dirname "$0")/.." && pwd)
 stamp=$HOME/.cache/$name-engine log=$HOME/.cache/$name.log
 cd "$clone"
+record=.room/runs.tsv
 # only ACCESS_AUD reaches the room: the file may also hold the tunnel's token, which the room's Claude must not inherit
 val() { [ -f "$env" ] && sed -n "s/^$1=//p" "$env" | head -1 | tr -d "\"'" || true; }
 # the shared site's Q&A (design 11-15): its function's service token id and the readers' app tag; neither is a secret
@@ -23,7 +25,7 @@ if tmux has-session -t "=$name" 2>/dev/null; then
   up=$(git -C "$engine" rev-parse '@{u}' 2>/dev/null || true)
   # the clone moved when origin has a commit it lacks; a room commit not yet pushed is not a move (no restart every 5 minutes)
   ! git merge-base --is-ancestor '@{u}' HEAD || [ "$up" != "$(cat "$stamp" 2>/dev/null)" ] || exit 0
-  [ -z "$(git status --porcelain --untracked-files=no)" ] || exit 0
+  [ -z "$(git status --porcelain --untracked-files=no -- . ":(exclude)$record")" ] || exit 0
   for p in $(pgrep -f stream-json || true); do
     [ "$(readlink "/proc/$p/cwd" || true)" = "$PWD" ] || continue
     [ "$(ps -o etimes= -p "$p" 2>/dev/null || echo 0)" -ge 21600 ] || exit 0
@@ -33,6 +35,8 @@ if tmux has-session -t "=$name" 2>/dev/null; then
   tmux kill-session -t "=$name"
 fi
 [ -n "$aud" ] || exit 0  # not set up yet: dashboard.py --public refuses to start without it
+# the record goes back to what git has, or the pull would refuse to replace it; the room writes it again as it starts
+[ -z "$(git status --porcelain --untracked-files=no -- "$record")" ] || git checkout -q HEAD -- "$record" || true
 git pull --ff-only -q || echo "$(date -Is) the clone did not pull; starting on $(git rev-parse --short HEAD)"
 # this script lives in the engine: bash goes on reading the old text of a file the pull replaced, so run the new one
 self=$(git -C "$engine" rev-parse HEAD:tools/room-server.sh)

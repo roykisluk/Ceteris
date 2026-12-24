@@ -35,8 +35,15 @@ ok '! grep -q tmux-env-has-token calls' "tunnel: tmux is not started with the to
 : > calls; run eng/tools/room-tunnel.sh "$SB/env" > out6; ok '! grep -q "new " calls' "tunnel: running -> nothing"
 rm -f session; printf 'ACCESS_AUD=\n' > env2; : > calls; run eng/tools/room-server.sh "$SB/cl" r2 "$SB/env2" h 8791 > out7
 ok '! grep -q "new " calls' "server: no ACCESS_AUD -> does not start"
-# a room commit not yet pushed is not a move: no restart every 5 minutes
 git -C cl checkout -q -- f; touch session; run eng/tools/room-server.sh "$SB/cl" r1 "$SB/env" h.example 8790 > out8
+# the room rewrites its own record at every start: that edit alone neither blocks a restart nor the pull, even when main changed it too
+(cd cl && mkdir .room && echo one > .room/runs.tsv && G add -A && G commit -qm rec && G push -q origin HEAD 2>/dev/null)
+G clone -q cl.git other; (cd other && echo main >> .room/runs.tsv && G commit -qam newer && G push -q origin HEAD 2>/dev/null)
+echo room >> cl/.room/runs.tsv; echo mine >> cl/f; : > calls; run eng/tools/room-server.sh "$SB/cl" r1 "$SB/env" h.example 8790 > out12
+ok '! grep -q "kill-session" calls && grep -q room cl/.room/runs.tsv && grep -q mine cl/f' "server: the record and another file edited -> no restart, both left alone"
+git -C cl checkout -q -- f; : > calls; run eng/tools/room-server.sh "$SB/cl" r1 "$SB/env" h.example 8790 > out13
+ok 'grep -q "kill-session -t =r1" calls && grep -q "new -d -s r1" calls && [ "$(git -C cl rev-parse HEAD)" = "$(git -C other rev-parse HEAD)" ] && ! grep -q "did not pull" out13' "server: only the room's own record edited -> restarts, level with main"
+# a room commit not yet pushed is not a move: no restart every 5 minutes
 (cd cl && echo y > g && G add -A && G commit -qm local)
 : > calls; run eng/tools/room-server.sh "$SB/cl" r1 "$SB/env" h.example 8790 > out9
 ok '! grep -q "kill-session" calls' "server: the room's clone ahead of origin -> no restart loop"
