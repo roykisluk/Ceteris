@@ -24,6 +24,10 @@ func complaint(_ said: String) -> String {
 /// Where macOS keeps the microphone's switches; call.js links to it when the microphone is blocked.
 let microphoneSettings = "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
 
+/// The page's theme switch (room/site/app/theme.js): "auto" follows the system, and so does no choice yet.
+let themes: Set = ["auto", "light", "dark"]
+func look(_ theme: String) -> NSAppearance.Name? { theme == "dark" ? .darkAqua : theme == "light" ? .aqua : nil }
+
 /// What is under way, asked of the page: [a call is on, the server's word on a typed question].
 let busyCheck = """
 const st = await fetch("/api/threads", { signal: AbortSignal.timeout(1500) }).then(r => r.json()).then(d => d.status.st).catch(() => "idle");
@@ -48,7 +52,7 @@ final class Tail: @unchecked Sendable {
 }
 
 @MainActor @Observable
-final class Room: NSObject, WKNavigationDelegate, WKUIDelegate {
+final class Room: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
     enum State: Equatable { case choosing, starting, open, failed(String) }
     var state = State.choosing
     var project: String?
@@ -69,6 +73,8 @@ final class Room: NSObject, WKNavigationDelegate, WKUIDelegate {
         web.navigationDelegate = self
         web.uiDelegate = self
         web.allowsBackForwardNavigationGestures = true
+        c.userContentController.add(self, name: "theme")
+        wear(store.string(forKey: "theme") ?? "")
         if let last = store.string(forKey: "last"), projects.contains(last) { open(last) }
     }
 
@@ -178,6 +184,20 @@ final class Room: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     /// Off the list only: a project that is open stays open.
     func forget(_ path: String) { projects.removeAll { $0 == path } }
+
+    /// One theme for every project, kept by the app: the page gets it before it draws anything, and the window's frame wears it too.
+    private func wear(_ theme: String) {
+        let known = themes.contains(theme) ? theme : ""
+        NSApplication.shared.appearance = look(known).flatMap { NSAppearance(named: $0) }
+        let page = web.configuration.userContentController
+        page.removeAllUserScripts()
+        page.addUserScript(WKUserScript(source: "window.CETERIS_THEME = \"\(known)\"", injectionTime: .atDocumentStart, forMainFrameOnly: true))
+    }
+    func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) {
+        guard let theme = m.body as? String, themes.contains(theme) else { return }
+        store.set(theme, forKey: "theme")
+        wear(theme)
+    }
 
     // MARK: the page
     private func ours(_ u: URL?) -> Bool { u?.host == "127.0.0.1" && u?.port == port }
@@ -341,7 +361,13 @@ struct Ceteris: App {
     let suite = "ceteris-selftest-\(getpid())", store = UserDefaults(suiteName: suite)!
     defer { store.removePersistentDomain(forName: suite) }
     store.set(["/a", "/b"], forKey: "projects")
+    precondition(look("dark") == .darkAqua && look("light") == .aqua && look("auto") == nil && look("") == nil)
+    let script = { (r: Room) in r.web.configuration.userContentController.userScripts.map(\.source) }
+    store.set("purple", forKey: "theme")
+    precondition(script(Room(store)) == ["window.CETERIS_THEME = \"\""] && NSApplication.shared.appearance == nil)
+    store.set("dark", forKey: "theme")  // the theme of the last time is worn before the first window, and handed to the page
     let room = Room(store)
+    precondition(script(room) == ["window.CETERIS_THEME = \"dark\""] && NSApplication.shared.appearance?.name == .darkAqua)
     (room.project, room.state) = ("/a", .open)
     room.forget("/a")
     precondition(room.projects == ["/b"] && store.stringArray(forKey: "projects") == ["/b"] && room.project == "/a" && room.state == .open)

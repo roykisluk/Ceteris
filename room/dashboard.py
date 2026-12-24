@@ -1879,16 +1879,17 @@ def overview(static=False):
 <h2>Where next</h2><ol class=next>{nxt}</ol></main></div>{PREVIEW}{COMMENTS}{SPY}{ARRANGE}</body></html>"""
 
 
-def room_page():
-    """The room's page, its app.css and app.js links carrying each file's hash: a tab opened before a change cannot
+def room_page(live=True):
+    """The room's page, its app.css, app.js and theme.js links carrying each file's hash: a tab opened before a change cannot
     keep the old stylesheet (seen once, 10-15), nor Cloudflare's 4-hour copy of the old script on the web room,
-    which hid the Takeaways button there (10-20). Served by do_GET and written by export()."""
+    which hid the Takeaways button there (10-20). Served by do_GET and written by export(),
+    which leaves out data-room: only a room shares the choice of light or dark with other rooms (theme.js)."""
     with open(os.path.join(APP, "index.html"), encoding="utf-8") as fh:
         page = fh.read()
-    for f in ("app.css", "app.js"):
+    for f in ("app.css", "app.js", "theme.js"):
         with open(os.path.join(APP, f), "rb") as fh:
             page = page.replace(f'"app/{f}"', f'"app/{f}?v={hashlib.md5(fh.read()).hexdigest()[:8]}"')
-    return page.replace("__NAME__", html.escape(NAME))
+    return (page.replace('<html ', '<html data-room="1" ', 1) if live else page).replace("__NAME__", html.escape(NAME))
 
 
 def export(out):
@@ -1907,13 +1908,13 @@ def export(out):
                 paths.add(f["path"].rsplit(".", 1)[0] + LAYERS)
     os.makedirs(os.path.join(out, "app"), exist_ok=True)
     with open(os.path.join(out, "index.html"), "w", encoding="utf-8") as fh:  # the room is the front page; the overview is
-        fh.write(room_page())  # retired on the hosted copy (11-08); room.html stays so /room links keep working
+        fh.write(room_page(live=False))  # retired on the hosted copy (11-08); room.html stays so /room links keep working
     with open(os.path.join(out, "index.json"), "w", encoding="utf-8") as fh:
         json.dump(ix, fh, ensure_ascii=False)
     # room.html, not room/index.html: Pages serves it at /room, where its relative app/ paths resolve to /app/
     with open(os.path.join(out, "room.html"), "w", encoding="utf-8") as fh:
-        fh.write(room_page())
-    for f in ("app.js", "app.css"):
+        fh.write(room_page(live=False))
+    for f in ("app.js", "app.css", "theme.js"):
         shutil.copy2(os.path.join(APP, f), os.path.join(out, "app"))
     for f in ("favicon.ico", "apple-touch-icon.png"):
         shutil.copy2(icon(f), out)

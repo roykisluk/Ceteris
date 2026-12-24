@@ -17,12 +17,12 @@ const store = {  // "cr2.": the keys of the first room (layouts, navigators, dar
   get(k, d) { try { const v = localStorage.getItem("cr2." + k); return v === null ? d : v; } catch (e) { return d; } },
   set(k, v) { try { localStorage.setItem("cr2." + k, v); } catch (e) { /* private window: the toggles just reset */ } },
 };
-const PERSIST = ["theme", "kind", "order", "ptype", "model", "effort", "detail"];
+const PERSIST = ["kind", "order", "ptype", "model", "effort", "detail"];
 // the grouping by finding is gone (11-12): a stored pick of it reads by read date
 const S = { order: store.get("order", "name"), navw: +store.get("navw", 300), sidew: +store.get("sidew", 360), sideh: +store.get("sideh", 300),
   detail: store.get("detail", "auto"),
   navmin: store.get("navmin", "0") === "1", sidemin: store.get("sidemin", "0") === "1",
-  group: store.get("group3", "meeting"), theme: store.get("theme", "light"), kind: store.get("kind", "figure"), ptype: store.get("ptype", "").replace(/^all$/, ""), viewer: "owner",
+  group: store.get("group3", "meeting"), theme: THEME.get(), kind: store.get("kind", "figure"), ptype: store.get("ptype", "").replace(/^all$/, ""), viewer: "owner",
   filter: "", cards: [], focus: null, replyTo: "plot", open: {}, claude: { st: "idle", t0: 0, plot: null } };
 { const g = new URLSearchParams(location.search).get("group");  // /room?group=read, the dashboard's "Figures by read date"
   if (["script", "read", "meeting"].includes(g)) { S.group = g; store.set("group3", g); } }
@@ -514,9 +514,8 @@ function render() {
 }
 function draw() {
   BELOW = below(); PHONE = phone();
-  document.documentElement.dataset.theme = S.theme;
   document.getElementById("viewbar").innerHTML = `<span>Show ${seg("kind", [["figure", "Figures"], ["table", "Tables"], ["all", "All"]])}</span>
-    ${I.hosted ? "" : `<span>View as ${seg("viewer", [["owner", "Owner"], ["collab", "Collaborator"]])}</span>`}<span>${seg("theme", [["light", "Light"], ["dark", "Dark"]])}</span>
+    ${I.hosted ? "" : `<span>View as ${seg("viewer", [["owner", "Owner"], ["collab", "Collaborator"]])}</span>`}<span><span title="Auto: as this computer is set, light or dark. One choice for all your projects on this computer">${seg("theme", [["auto", "Auto"], ["light", "Light"], ["dark", "Dark"]])}</span></span>
     <span title="the details of the open plot: beside the cards, or under them (Auto: under them on an iPad or a narrow window)">Details ${seg("detail", [["auto", "Auto"], ["side", "Side"], ["below", "Below"]])}</span>
     <span class="spacer"></span><span>index read ${esc(I.read)}</span>`;
   document.getElementById("top").innerHTML = `<span class="brand">${esc(I.title)}<small>control room</small></span>
@@ -582,7 +581,7 @@ document.addEventListener("click", e => {
   if (sh) { e.preventDefault(); navigator.clipboard.writeText(sh.href).then(() => { sh.textContent = "✓ copied"; setTimeout(() => { sh.textContent = "🔗"; }, 1500); }, () => window.open(sh.href, "_blank")); return; }
   const t = e.target.closest("[data-set],[data-sel],[data-axis],[data-reply],[data-ok],[data-split],[data-older],[data-blink],[data-close],[data-archive],[data-issue],[data-ser],[data-tag],[data-min],[data-sheet],[data-list],[data-step],#freset,#send,#sendnow,#pill,#talk");
   if (!t) { const n = e.target.closest(".pc[data-node]"); if (n && S.focus !== n.dataset.node) { S.focus = n.dataset.node; S.replyTo = "plot"; render(); } return; }
-  if (t.dataset.set) { const [k, v] = t.dataset.set.split("|"); S[k] = v; if (PERSIST.includes(k)) store.set(k, v); render(); }
+  if (t.dataset.set) { const [k, v] = t.dataset.set.split("|"); S[k] = v; if (k === "theme") THEME.set(v); if (PERSIST.includes(k)) store.set(k, v); render(); }
   else if (t.dataset.axis) { const [id, a, v] = t.dataset.axis.split("|"); setAxis(cardOf(id), a, v); }
   else if (t.dataset.sheet !== undefined) { e.preventDefault(); S.sheet = t.dataset.sheet || null; S.list = false; render(); const r = document.querySelector(".sheet"); if (r) r.scrollTop = 0; }  // not the fold
   else if (t.dataset.list) { S.list = true; render(); }
@@ -712,6 +711,7 @@ window.agent = {
 };
 
 /* ---------- start ---------- */
+THEME.changed = () => { S.theme = THEME.get(); if (I) render(); };  // chosen meanwhile in another project's room
 // what the page says while the index is made: [PDFs read, PDFs to read] of dashboard.py's /reading; [0, 0]: nothing new to read
 const waitText = ([done, all]) => !all ? "Loading the index…" : done < all ? `Reading the plots: ${done.toLocaleString("en")} of ${all.toLocaleString("en")} files. Only new and changed files are read, so the next start is quick.` : "All files read. Putting the room together…";
 async function loadIndex() {

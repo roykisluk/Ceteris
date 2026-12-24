@@ -18,6 +18,7 @@ if command -v node > /dev/null; then node tools/md-link-test.mjs > /dev/null; fi
 if command -v node > /dev/null; then node tools/meeting-test.mjs > /dev/null; fi  # the tree by meeting: numbering, task order, which task a plot goes to
 if command -v node > /dev/null; then node tools/bundle-test.mjs > /dev/null; fi  # the tree: which plots of a tag fold into one bundle
 if command -v node > /dev/null; then node tools/reading-test.mjs > /dev/null; fi  # what the page says while the index is made
+if command -v node > /dev/null; then node tools/theme-test.mjs > /dev/null; fi  # light, dark or auto: one choice per computer
 if command -v node > /dev/null; then node tools/compare-test.mjs > /dev/null; fi  # a card's compare: which older version ⇆ and ◐ show
 python3 room/dashboard.py --project example --export "$t/full" > /dev/null
 mkdir "$t/bare"; cp -r example/figures example/tables "$t/bare/"
@@ -27,6 +28,8 @@ for d in full out; do
 done
 # the live call stays in the owner's own room: the public copy holds no call code, and nothing in it asks for a microphone
 [ ! -e "$t/full/app/call.js" ] && ! grep -rqE "getUserMedia|api/voice" "$t/full" || { echo "pre-push: the exported site holds call code" >&2; exit 1; }
+# the published copy shares no theme with the rooms: its page carries no data-room, the served one does (theme-test.mjs has the rest)
+[ -e "$t/full/app/theme.js" ] && ! grep -q "data-room" "$t/full/index.html" "$t/full/room.html" || { echo "pre-push: the exported page would share its theme" >&2; exit 1; }
 tools/clean-check.sh
 echo "someone@""university.edu" > "$t/canary"  # split, so this file passes the check
 if tools/clean-check.sh "$t/canary" > /dev/null; then echo "pre-push: the clean check let an e-mail address through" >&2; exit 1; fi

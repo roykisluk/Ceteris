@@ -78,6 +78,11 @@ edit of a script counts as a change.
   on the picture or the name shows them all in the middle, a click on one opens it, and `‹ ›` (or ↑ ↓) then go through the
   rest; "beside" adds a plot to the open cards, and the row's triangle unfolds the list in the tree. A plot with several
   tags goes to the one most of its group carries. Bundles are off while you filter by a tag or a word, and by script.
+- **Auto, Light, Dark** (top left): Auto follows the computer's own setting, also while the page is open, and is where everyone starts. The
+  choice is one per computer, for all your projects: in a browser a cookie carries it between rooms (on one machine, or under
+  one parent domain such as `a.example.org` and `b.example.org`), and the Mac app keeps its own, window frame included. We note two limits: the
+  app and a browser do not share it, and some browsers forget such a cookie after a week without a visit. The published copy sets no cookie
+  and shares nothing with the rooms.
 - **Read**: the box in a plot's details greys it out in the tree, and a task or meeting once all of it is read, until a
   newer file of the plot is drawn. With the Claude panel on, the owner's marks are kept in `.room/readmarks.tsv`, so
   every device of theirs shares them (add it to `.gitignore` to keep them out of git); anyone else's stay in their browser.

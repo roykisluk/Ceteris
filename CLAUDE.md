@@ -77,3 +77,8 @@ the example room at `/demo/`.
 - **2026-12-24 — a check copy taken for the real app.** Symptom: the owner's first real call went into a throwaway copy of a project. Root cause: a
   check copy of the Mac app looks just like the app, and it was brought to the front while they were at the Mac. Fix: give a check copy
   another window title, keep it behind, and quit it as soon as the look is done. A quit that comes back "User canceled" means someone is using it.
+- **2026-12-24 — "remember the last mode".** Symptom: the room seemed to forget dark mode. Nothing was lost: the web view keeps its data, a choice made just
+  before a quit too. Root causes: the page said light until the index had arrived (a minute, on a big project), the app's frame
+  followed the system and not the page, and each address had its own memory. Fix: `theme.js` runs in the head; the app keeps the
+  theme and hands it over; a cookie, which a host's ports share and a parent domain can, carries it between rooms in a browser.
+  Only a page with `data-room` reads or sets the cookie, and `export()` writes none.
