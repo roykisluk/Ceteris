@@ -219,6 +219,7 @@ for v in (1, 2):
 # .room/about.tsv: Question, Method, Conclusion beside each figure, each row with the fingerprint of the newest files and
 # captions it describes (dashboard.py fingerprint): redraw a figure and its row reads "outdated" until rewritten. The
 # question is the meeting's own; the method a few bullets, "|" between them; the conclusion one sentence, no numbers.
+# The sources are the result rows behind the figure, path#column=value; the room gives them to Claude with a question.
 
 
 def fingerprint(paths):
@@ -227,6 +228,8 @@ def fingerprint(paths):
     return hashlib.md5("".join(md5(p) for p in files).encode()).hexdigest()[:12]
 
 
+SOURCES = {"figures/01_wage_distribution.pdf": "tables/08_summary_stats_v1.csv#Statistic=Share paid below 12.50, percent",
+           "fam:Event study around the raise": "; ".join(f"tables/09_main_regressions_v2.csv#Outcome={o}" for o in ("Employment", "Wages", "Hours"))}
 ABOUT = [
     ("figures/01_wage_distribution.pdf", ["figures/01_wage_distribution_v2.pdf"],
      "How many jobs did the new minimum reach?",
@@ -251,7 +254,7 @@ ABOUT = [
 ]
 write(os.path.join(HERE, ".room", "about.tsv"),
       "# plot\tfingerprint\tsources\tapproved\tquestion\tmethod\tconclusion (written by make.py)\n" +
-      "".join(f"{pid}\t{fingerprint(fs)}\t\t{SITTING[3]}\t{a}\t{b}\t{c}\n" for pid, fs, a, b, c in ABOUT), 3)
+      "".join(f"{pid}\t{fingerprint(fs)}\t{SOURCES.get(pid, '')}\t{SITTING[3]}\t{a}\t{b}\t{c}\n" for pid, fs, a, b, c in ABOUT), 3)
 
 for path, s in DATED:  # noon on the sitting's day
     t = time.mktime(time.strptime(SITTING[s] + " 12:00", "%Y-%m-%d %H:%M"))

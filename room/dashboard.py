@@ -751,6 +751,25 @@ def about_of(p, row):
                 conclusion=row["conclusion"].strip(), status=status, numbers=nums(row["conclusion"]))
 
 
+def sources_of(path):
+    """For the owner's question about the figure on screen (12-24): the result rows it was drawn from, its about row's
+    sources, as lines for the prompt; "" when none are named. Looked up here when the question comes and never put in
+    the index, so neither the page nor the published copy made from it holds them. In a family the room merged, the row
+    is the one of the member on screen."""
+    p, f = next(((p, f) for p in json.loads(INDEX[1] or index_json())["plots"].values() for f in p["files"].values()
+                 if f["path"] == path), (None, None))
+    a = f and (f if f.get("member") else p).get("about")
+    row = about_rows().get(a["key"]) if a else None
+    if not row or not row["sources"].strip():
+        return ""
+    full = os.path.join(ROOT, path)
+    same = (a["status"] != "outdated" and f.get("newest", f["k"] == max(g["k"] for g in p["files"].values()))
+            and os.path.isfile(full) and int(os.path.getmtime(full)) == f["mtime"])  # not redrawn since the page read it
+    return (f"Sources: {row['sources'].strip()}\nThese are the result rows this figure was drawn from (path#column=value&column=value; "
+            "a trailing *100 means the values are shown times 100). Read them before you state any number."
+            + ("" if same else " They were written down for another drawing of this figure, so check them against its script first."))
+
+
 def approve(pid, day=None, path=ABOUT, col=3, cols=len(ABOUT_COLS)):
     """The owner's approval in the room: that plot's row takes today's date in its approved column; no other line changes."""
     with open(path, encoding="utf-8") as fh:
@@ -3093,6 +3112,7 @@ if __name__ == "__main__":
         if a.public and not (ROOM_EMAILS and HOSTED.get("access_team")):
             sys.exit("--public needs [hosted] emails and access_team in .room/config.toml: the web room's allow-list")
         HUB, TOKEN = agent.Hub(fake=a.fake), secrets.token_urlsafe(18)
+        HUB.sources = sources_of
         if a.public:
             PUBLIC, AUD = a.public, os.environ.get("ACCESS_AUD", "")
             if not AUD:

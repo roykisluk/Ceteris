@@ -125,6 +125,7 @@ class Call:
         kind, data = self.picture(ctx.get("path", ""), ctx.get("caption", ""))
         lines = [f"On the screen now: {ctx.get('title', '')}", f"Showing: {ctx.get('variant', '')}", f"File: {ctx.get('path', '')}; drawn by {ctx.get('script', '')}"]
         lines += [f"{k}: {ctx[k.lower()]}" for k in ("Question", "Method", "Conclusion") if ctx.get(k.lower())]
+        lines += [src] if (src := self.hub.sources(ctx.get("path", ""))) else []
         lines += [f"Also open beside it: {ctx['beside']}"] if ctx.get("beside") else []
         lines += [f"Caption: {data['caption']}"] if data.get("caption") else []
         lines += [f"The table:\n{data['text']}"] if data.get("text") else []

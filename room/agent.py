@@ -216,6 +216,7 @@ class Hub:
         self.subs, self.waits = [], {}  # event queues; card id -> (loop, future)
         # set by dashboard.py under --claude: the plots the shared site shows (None: every plot) and the reader folder
         self.visible, self.reader_dir = None, ""
+        self.sources = lambda path: ""  # dashboard.py's sources_of
         self.q, self.running, self.queued, self.status = queue.Queue(), 0, 0, dict(st="idle", plot=None, t0=0)
         threading.Thread(target=self.worker, daemon=True).start()
 
@@ -434,6 +435,38 @@ class Hub:
                                            "permissionDecisionReason": f"The dashboard made the commit itself on the owner's OK: {note}. Do not run git commit or push again."}}
         return can_use_tool, gate
 
+    def prompt_text(self, run, resume, history):
+        """What Claude is asked: the question and what is on the screen. The figure's sources go to the owner's runs only: a
+        coauthor's Claude could not open them, and must not learn of them."""
+        pid, ctx, asker = run["pid"], run["ctx"], run["who"]
+        src = self.sources(ctx.get("path", "")) if run["role"] == "owner" and not is_chat(pid) and not pid.startswith("sit:") else ""
+        src = src and src + "\n"
+        if resume:
+            text = f"{asker}'s follow-up (now showing: {ctx.get('variant', '')}): {run['text']}"
+            return f"{src}\n{text}" if src else text
+        if is_chat(pid):  # the Brief's chat column: a running conversation about one sitting, not a Q&A card
+            text = (f"A chat with {asker} about the takeaways of one sitting, beside the control room's Brief.\n"
+                    f"{ctx.get('title', pid)}\nTakeaways: {ctx.get('path', '')}; the full readout: {ctx.get('script', '')} "
+                    "(Read them when the question needs them). The Q&A threads are in docs/qa/.\n"
+                    f"On screen: {ctx.get('variant', '')}\n"
+                    "This is a conversation, not a Q&A card: no Label, Title or Question lines and no ### sections; answer "
+                    "in plain words, as in a terminal chat.\n"
+                    f"\n{asker}: {run['text']}")
+        elif pid.startswith("sit:"):  # the room's sitting box: a question about one takeaway, or about all of them
+            text = (f"Question about the takeaways of one sitting, in the control room.\n{ctx.get('title', pid)}\n"
+                    f"Takeaways: {ctx.get('path', '')}; the full readout: {ctx.get('script', '')} (Read both).\n"
+                    f"About: {ctx.get('variant', 'all the points')}\n"
+                    "Answer in plain words, few numbers; expand on the point and say what supports it.\n"
+                    f"\n{asker}'s question: {run['text']}")
+        else:
+            text = (f"Question about one plot in the control room.\nPlot: {ctx.get('title', pid)}\n"
+                    f"Showing: {ctx.get('variant', '')}\nFile: {ctx.get('path', '')} (open it with Read to see it)\n"
+                    f"Drawn by: {ctx.get('script', '')}\n" + (f"Caption: {ctx['caption']}\n" if ctx.get("caption") else "")
+                    + src + f"\n{asker}'s question: {run['text']}")
+        if history:  # a follow-up across roles starts fresh from what the dashboard shows of the thread
+            text = f"The thread so far, as the dashboard shows it:\n\n{history}\n\n" + text
+        return text
+
     async def go(self, run):
         from claude_agent_sdk import query, ClaudeAgentOptions, HookMatcher, types as T
         pid, a, q, ctx = run["pid"], run["a"], run["q"], run["ctx"]
@@ -444,29 +477,7 @@ class Hub:
         asker, reader = run["who"], run["role"] == "reader"
         if resume and src.get("msg") and src["msg"] != self.last_msg(pid, src["session"]):
             resume.update(fork_session=True, resume_session_at=src["msg"])  # a branch from an earlier answer
-        if resume:
-            prompt_text = f"{asker}'s follow-up (now showing: {ctx.get('variant', '')}): {run['text']}"
-        elif is_chat(pid):  # the Brief's chat column: a running conversation about one sitting, not a Q&A card
-            prompt_text = (f"A chat with {asker} about the takeaways of one sitting, beside the control room's Brief.\n"
-                           f"{ctx.get('title', pid)}\nTakeaways: {ctx.get('path', '')}; the full readout: {ctx.get('script', '')} "
-                           "(Read them when the question needs them). The Q&A threads are in docs/qa/.\n"
-                           f"On screen: {ctx.get('variant', '')}\n"
-                           "This is a conversation, not a Q&A card: no Label, Title or Question lines and no ### sections; answer "
-                           "in plain words, as in a terminal chat.\n"
-                           f"\n{asker}: {run['text']}")
-        elif pid.startswith("sit:"):  # the room's sitting box: a question about one takeaway, or about all of them
-            prompt_text = (f"Question about the takeaways of one sitting, in the control room.\n{ctx.get('title', pid)}\n"
-                           f"Takeaways: {ctx.get('path', '')}; the full readout: {ctx.get('script', '')} (Read both).\n"
-                           f"About: {ctx.get('variant', 'all the points')}\n"
-                           "Answer in plain words, few numbers; expand on the point and say what supports it.\n"
-                           f"\n{asker}'s question: {run['text']}")
-        else:
-            prompt_text = (f"Question about one plot in the control room.\nPlot: {ctx.get('title', pid)}\n"
-                           f"Showing: {ctx.get('variant', '')}\nFile: {ctx.get('path', '')} (open it with Read to see it)\n"
-                           f"Drawn by: {ctx.get('script', '')}\n" + (f"Caption: {ctx['caption']}\n" if ctx.get("caption") else "")
-                           + f"\n{asker}'s question: {run['text']}")
-        if history:  # a follow-up across roles starts fresh from what the dashboard shows of the thread
-            prompt_text = f"The thread so far, as the dashboard shows it:\n\n{history}\n\n" + prompt_text
+        prompt_text = self.prompt_text(run, bool(resume), history)
 
         can_use_tool, gate = self.guards(lambda: run, lambda: start)
 

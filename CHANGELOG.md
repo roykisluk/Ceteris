@@ -3,6 +3,7 @@
 One line for each change that asks a project to do something. Fetch updates with `git pull`.
 
 ## 2026-12-24
+- Your questions give Claude the plot's sources (the third column of `.room/about.tsv`). To do: nothing; rows without any work as before.
 - A big project opens in seconds: the text of its PDFs is kept in `~/.cache/<name>-png/text.db`. To do: nothing.
 - A Mac app: `app/install.sh PROJECT ...` puts it in `/Applications`; it starts and ends the room by itself. To do: nothing, it is optional.
 

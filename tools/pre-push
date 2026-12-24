@@ -8,6 +8,7 @@ cd "$(git rev-parse --show-toplevel)"
 t=$(mktemp -d); trap 'rm -rf "$t" "$HOME/.cache/bare-png"' EXIT  # the copy is named bare, and so is its PNG cache
 python3 room/dashboard.py --selftest > /dev/null
 python3 room/agent.py --selftest > /dev/null
+python3 tools/sources-test.py > /dev/null  # a plot's sources reach the owner's Claude, and nothing that is published
 python3 tools/index-cache-test.py > /dev/null  # the index is the same with and without the text kept on disk
 python3 room/call.py --selftest > /dev/null  # a scripted call: talking over the answer, a pause, a cough, its own echo
 tools/room-scripts-test.sh > /dev/null  # the server launchers, against stub tmux, uv and cloudflared

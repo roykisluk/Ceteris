@@ -43,7 +43,10 @@ python3 ../Ceteris/room/dashboard.py --project .
   **conclusion** one plain sentence with no numbers (the room flags a number in it). They open at the top of the plot's
   details. `--about-todo` lists the figures with no row, or one written about an older drawing, with the task each one
   answers. A file still in the old Purpose / How / Results columns is read as Question / Method / Conclusion and listed
-  by `--about-todo` for a rewrite. Example: `example/.room/about.tsv`.
+  by `--about-todo` for a rewrite. The sources are the result rows behind the figure, `path#column=value&column=value`,
+  `;` between them: with the Claude panel on, your question about that figure, typed or in a call, carries them, so Claude
+  reads the numbers before it states one. They stay on your machine: neither the published copy nor a coauthor's Claude gets
+  them. Example: `example/.room/about.tsv`.
 - **Meetings and tasks** (optional): `.room/tasks.tsv`, one line per task a meeting set, `<task><TAB><meeting
   date><TAB><tag>, <tag>`. The tree then reads Meeting 1, 2, … (by date, the newest first), each meeting's tasks as Task
   1, 2, … in the file's order, and under each task the plots carrying its tags (a plot goes to the first task that fits);
