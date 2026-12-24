@@ -21,6 +21,21 @@ func complaint(_ said: String) -> String {
     return last.isEmpty ? "The room stopped." : last
 }
 
+/// Where macOS keeps the microphone's switches; call.js links to it when the microphone is blocked.
+let microphoneSettings = "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
+
+/// What is under way, asked of the page: [a call is on, the server's word on a typed question].
+let busyCheck = """
+const st = await fetch("/api/threads", { signal: AbortSignal.timeout(1500) }).then(r => r.json()).then(d => d.status.st).catch(() => "idle");
+return [!!(window.CALL && window.CALL.on), st];
+"""
+
+/// What closing the room now would cut off, or nil when it would cut off nothing.
+func warning(call: Bool, answer: String) -> String? {
+    if call { return "This ends the call." }
+    return ["idle", "done"].contains(answer) ? nil : "Claude is still working on an answer. This stops it."
+}
+
 /// The list of projects once `path` has opened: a new one goes last, so the others keep their place and their shortcut.
 func adding(_ path: String, to list: [String]) -> [String] { list.contains(path) ? list : list + [path] }
 
@@ -37,22 +52,24 @@ final class Room: NSObject, WKNavigationDelegate, WKUIDelegate {
     enum State: Equatable { case choosing, starting, open, failed(String) }
     var state = State.choosing
     var project: String?
-    var projects = UserDefaults.standard.stringArray(forKey: "projects") ?? [] {
-        didSet { UserDefaults.standard.set(projects, forKey: "projects") }
-    }
+    var projects: [String] { didSet { store.set(projects, forKey: "projects") } }
+    @ObservationIgnored private let store: UserDefaults
     @ObservationIgnored let web: WKWebView
     @ObservationIgnored private var running: (task: Process, input: Pipe)?
     @ObservationIgnored private var turn = 0  // which start this is: a late word from an earlier room is dropped
 
-    override init() {
+    init(_ store: UserDefaults = .standard) {
+        self.store = store
+        projects = store.stringArray(forKey: "projects") ?? []
         let c = WKWebViewConfiguration()
         c.mediaTypesRequiringUserActionForPlayback = []
+        c.applicationNameForUserAgent = "CeterisApp"  // call.js words a blocked microphone by it
         web = WKWebView(frame: .zero, configuration: c)
         super.init()
         web.navigationDelegate = self
         web.uiDelegate = self
         web.allowsBackForwardNavigationGestures = true
-        if let last = UserDefaults.standard.string(forKey: "last"), projects.contains(last) { open(last) }
+        if let last = store.string(forKey: "last"), projects.contains(last) { open(last) }
     }
 
     func open(_ path: String) {
@@ -62,6 +79,36 @@ final class Room: NSObject, WKNavigationDelegate, WKUIDelegate {
         Task {
             await stop()
             if mine == turn { start(path, mine) }
+        }
+    }
+
+    /// Another project in place of this one, asked about first when that would cut something off.
+    func change(to path: String) {
+        Task { if await mayClose("Switch to \(name(path))?", "Switch") { open(path) } }
+    }
+
+    /// True at once unless a call or an answer is under way: then it is the person's answer to a sheet.
+    func mayClose(_ question: String, _ yes: String) async -> Bool {
+        guard state == .open, let cost = await underWay() else { return true }
+        let a = NSAlert()
+        (a.messageText, a.informativeText) = (question, cost)
+        a.addButton(withTitle: yes)
+        a.addButton(withTitle: "Cancel")
+        NSApp.activate()
+        guard let w = web.window else { return a.runModal() == .alertFirstButtonReturn }
+        w.deminiaturize(nil)
+        return await a.beginSheetModal(for: w) == .alertFirstButtonReturn
+    }
+
+    private func underWay() async -> String? {
+        await withCheckedContinuation { c in
+            var told = false
+            let tell = { (w: String?) in if !told { told = true; c.resume(returning: w) } }
+            web.callAsyncJavaScript(busyCheck, in: nil, in: .page) { r in
+                let v = (try? r.get()) as? [Any]
+                tell(warning(call: v?.first as? Bool ?? false, answer: v?.last as? String ?? "idle"))
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { tell(nil) }  // a page that hangs never holds up a quit
         }
     }
 
@@ -119,24 +166,22 @@ final class Room: NSObject, WKNavigationDelegate, WKUIDelegate {
         web.load(URLRequest(url: page))
         state = .open
         projects = adding(path, to: projects)
-        UserDefaults.standard.set(path, forKey: "last")
+        store.set(path, forKey: "last")
     }
 
     func add() {
         let p = NSOpenPanel()
         (p.canChooseDirectories, p.canChooseFiles, p.prompt) = (true, false, "Open")
         p.message = "Choose a project folder: one with a figures or a tables folder in it."
-        if p.runModal() == .OK, let u = p.url { open(u.path) }
+        if p.runModal() == .OK, let u = p.url { change(to: u.path) }
     }
 
-    func forget(_ path: String) {
-        projects.removeAll { $0 == path }
-        if path == project { turn += 1; (project, state) = (nil, .choosing); Task { await stop() } }
-    }
+    /// Off the list only: a project that is open stays open.
+    func forget(_ path: String) { projects.removeAll { $0 == path } }
 
     // MARK: the page
     private func ours(_ u: URL?) -> Bool { u?.host == "127.0.0.1" && u?.port == port }
-    private func outside(_ u: URL?) { if let u, ["http", "https"].contains(u.scheme) { NSWorkspace.shared.open(u) } }
+    private func outside(_ u: URL?) { if let u, ["http", "https"].contains(u.scheme) || u.absoluteString == microphoneSettings { NSWorkspace.shared.open(u) } }
 
     /// Any other site opens in the browser: only the room's own page is ever shown here.
     func webView(_ w: WKWebView, decidePolicyFor a: WKNavigationAction) async -> WKNavigationActionPolicy {
@@ -156,6 +201,28 @@ final class Room: NSObject, WKNavigationDelegate, WKUIDelegate {
     func webViewWebContentProcessDidTerminate(_ w: WKWebView) { w.reload() }
 }
 
+/// The window's close button, ⌘W and the Window menu all quit, by the same question: the window itself never closes under a call.
+final class CloseIsQuit: NSObject, NSWindowDelegate {
+    private let next: NSWindowDelegate?  // SwiftUI's own, which hears everything else
+    init(_ next: NSWindowDelegate?) { self.next = next }
+    func windowShouldClose(_ w: NSWindow) -> Bool { NSApp.terminate(nil); return false }
+    override func responds(to s: Selector!) -> Bool { super.responds(to: s) || next?.responds(to: s) == true }
+    override func forwardingTarget(for s: Selector!) -> Any? { next }
+}
+
+struct WindowHook: NSViewRepresentable {
+    final class V: NSView {
+        private var hook: CloseIsQuit?
+        override func viewDidMoveToWindow() {
+            guard let w = window, hook == nil else { return }
+            hook = CloseIsQuit(w.delegate)
+            w.delegate = hook
+        }
+    }
+    func makeNSView(context: Context) -> V { V() }
+    func updateNSView(_ v: V, context: Context) {}
+}
+
 struct Page: NSViewRepresentable {
     let web: WKWebView
     func makeNSView(context: Context) -> WKWebView { web }
@@ -170,7 +237,7 @@ struct ProjectItems: View {
     var keys = false
     var body: some View {
         ForEach(Array(room.projects.enumerated()), id: \.element) { i, p in
-            let b = Toggle(name(p), isOn: Binding(get: { p == room.project }, set: { _ in if p != room.project { room.open(p) } }))
+            let b = Toggle(name(p), isOn: Binding(get: { p == room.project }, set: { _ in if p != room.project { room.change(to: p) } }))
             if keys, i < 9 { b.keyboardShortcut(KeyEquivalent(Character("\(i + 1)"))) } else { b }
         }
         Divider()
@@ -216,6 +283,7 @@ struct Main: View {
             }
         }
         .frame(minWidth: 700, maxWidth: .infinity, minHeight: 480, maxHeight: .infinity)
+        .background(WindowHook())
         .navigationTitle(room.project.map(name) ?? "Ceteris")
         .toolbar {
             ToolbarItem(placement: .navigation) {
@@ -227,15 +295,20 @@ struct Main: View {
 }
 
 final class Delegate: NSObject, NSApplicationDelegate {
+    var room: Room?
     func applicationDidFinishLaunching(_ n: Notification) { NSApp.disableRelaunchOnLogin() }
-    func applicationShouldTerminateAfterLastWindowClosed(_ a: NSApplication) -> Bool { true }
+    func applicationShouldTerminate(_ a: NSApplication) -> NSApplication.TerminateReply {
+        guard let room, room.state == .open else { return .terminateNow }
+        Task { a.reply(toApplicationShouldTerminate: await room.mayClose("Quit Ceteris?", "Quit")) }
+        return .terminateLater
+    }
 }
 
 struct Ceteris: App {
     @NSApplicationDelegateAdaptor(Delegate.self) var delegate
     @State private var room = Room()
     var body: some Scene {
-        Window("Ceteris", id: "main") { Main(room: room) }
+        Window("Ceteris", id: "main") { Main(room: room).onAppear { delegate.room = room } }
             .defaultSize(width: 1400, height: 900)
             .windowToolbarStyle(.unifiedCompact)
             .commands {
@@ -252,7 +325,7 @@ struct Ceteris: App {
     }
 }
 
-func selftest() {
+@MainActor func selftest() {
     precondition(token(in: "control room with Claude: http://127.0.0.1:8766/room?token=aB-3_x") == "aB-3_x")
     precondition(token(in: "http://127.0.0.1:8766/  (Ctrl-C to stop)") == nil && token(in: "control room with Claude: http://127.0.0.1:8766/room?token=") == nil)
     let log = "127.0.0.1 - - [24/Dec/2026 13:09:05] \"GET /room HTTP/1.1\" 200 -\n"
@@ -260,9 +333,21 @@ func selftest() {
     precondition(complaint("Traceback\nunknown key 'x' in .room/config.toml\n") == "unknown key 'x' in .room/config.toml")
     precondition(complaint(log) == "The room stopped." && complaint("OSError: [Errno 48] Address already in use\n").hasPrefix("Port 8766 is taken"))
     precondition(adding("b", to: ["a"]) == ["a", "b"] && adding("a", to: ["a", "b"]) == ["a", "b"])
+    // closing is asked about only while something would be cut off
+    precondition(warning(call: false, answer: "idle") == nil && warning(call: false, answer: "done") == nil)
+    precondition(warning(call: true, answer: "idle") == "This ends the call." && warning(call: true, answer: "writing") == "This ends the call.")
+    for st in ["thinking", "writing", "waiting"] { precondition(warning(call: false, answer: st)?.hasPrefix("Claude is still working") == true) }
+    // removing the open project from the list leaves it open
+    let suite = "ceteris-selftest-\(getpid())", store = UserDefaults(suiteName: suite)!
+    defer { store.removePersistentDomain(forName: suite) }
+    store.set(["/a", "/b"], forKey: "projects")
+    let room = Room(store)
+    (room.project, room.state) = ("/a", .open)
+    room.forget("/a")
+    precondition(room.projects == ["/b"] && store.stringArray(forKey: "projects") == ["/b"] && room.project == "/a" && room.state == .open)
     print("selftest ok")
 }
 
 @main enum Start {
-    static func main() { if CommandLine.arguments.contains("--selftest") { selftest() } else { Ceteris.main() } }
+    @MainActor static func main() { if CommandLine.arguments.contains("--selftest") { selftest() } else { Ceteris.main() } }
 }

@@ -141,7 +141,9 @@ call ever downloads the speech models (about 4 GB); a call after a break waits s
 `uv` and poppler. Click it and the last project's room opens in its own window, Claude panel and call included; the menu in the
 title strip (or ⌘1, ⌘2, …) switches projects, and Open Folder… adds one.
 - It runs one room at a time, on port 8766, from this clone: `git pull` updates the room, and `app/install.sh` the app itself.
-- Quitting, or closing the window, ends the room, a call and the speech process it started; a crash does too. Nothing starts at login.
+- Quitting, or closing the window, ends the room, a call and the speech process it started; a crash does too. While a call is on or Claude
+  is answering, it asks first, as it does before a switch to another project. Nothing starts at login.
+- Remove … from This List takes a project off the list only: if it is open, it stays open.
 - macOS asks for the microphone at the first call, once. Signed with an Apple developer identity, if the Mac has one, it is not asked again
   after a rebuild.
 - The launch token stays in memory: it is in no address, log or file.

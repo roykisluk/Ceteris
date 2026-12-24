@@ -5,7 +5,7 @@
    cards in the plot's Claude fold. app.js loads this file only where the room offers calls; the exported site has no copy. */
 "use strict";
 window.CALL = (() => {
-  const C = { on: false, st: "", you: "", it: "", err: "", muted: false, lang: store.get("calllang", ""), id: "", log: [] };
+  const C = { on: false, st: "", you: "", it: "", err: "", muted: false, lang: store.get("calllang", ""), id: "", log: [], fix: "" };
   // ms of silence before a turn is sent. Short, because it costs little to be wrong: go on talking before the answer
   // sounds (some two seconds) and the two halves become one question (room/call.py turn)
   const QUIET = 400;
@@ -13,12 +13,14 @@ window.CALL = (() => {
   let mic, ear, mouth, vol, out, det, timer, pingT, at = 0, queue = [], active = null, talking = false, level = 0, fresh = false, over = "", playing = "";  // fresh: an answer is on its way and none of it was heard
 
   /* ---- the panel, outside the room's own render, so a redrawn page does not touch it */
+  // [what a blocked microphone needs, a link to the switch]: the Mac app (app/Ceteris.swift) has one switch, a browser two
+  const blocked = ua => /CeterisApp/.test(ua) ? ["The microphone is blocked: turn on Ceteris in System Settings › Privacy & Security › Microphone.", "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"] : ["The microphone is blocked: allow it for this address in the browser's site settings, and for the browser in System Settings › Privacy & Security › Microphone.", ""];
   const box = () => document.getElementById("call") || document.body.appendChild(Object.assign(document.createElement("div"), { id: "call" }));
   const NAMES = { connecting: "Connecting…", listening: "Listening", hearing: "Listening…", thinking: "Thinking…", speaking: "Speaking" };
   function draw() {
     const b = box(); b.hidden = !C.on && !C.err; b.className = C.muted ? "muted" : C.st;
     if (b.hidden) return;
-    if (!C.on) { b.innerHTML = `<div class="call-t"><b>No call</b><span class="call-it">${esc(C.err)}</span></div><button class="btn" data-call="clear">Close</button>`; return; }
+    if (!C.on) { b.innerHTML = `<div class="call-t"><b>No call</b><span class="call-it">${esc(C.err)}</span></div>${C.fix ? `<a class="btn" href="${esc(C.fix)}">Open Settings</a>` : ""}<button class="btn" data-call="clear">Close</button>`; return; }
     const c = focused(), about = c ? P[c.pid].title : "no plot open";
     if (!b.querySelector(".orb")) b.innerHTML = `<button class="orb" data-call="hush" title="stop the answer"><i></i></button><div class="call-t" aria-live="polite"><b></b><span class="call-you" dir="auto"></span><span class="call-it"></span></div>
       <button class="btn" data-call="mute"></button><select id="calllang" title="the language you speak; answers are in English"><option value="">Hebrew + English</option><option value="en">English</option><option value="he">Hebrew</option></select><button class="btn end" data-call="end" title="end the call (Esc)">End</button>`;
@@ -92,8 +94,8 @@ window.CALL = (() => {
   const load = src => new Promise((ok, no) => { if (document.querySelector(`script[src="${src}"]`)) return ok(); const s = document.createElement("script"); s.src = src; s.onload = ok; s.onerror = () => no(new Error("the voice detection did not load")); document.head.appendChild(s); });
   async function start() {
     if (C.on) return;
-    if (!focused()) { C.err = "Open a plot first: the call is about the plot on the screen."; return draw(); }
-    Object.assign(C, { on: true, err: "", you: "", it: "", muted: false, id: "", log: [] }); talking = fresh = false; queue = []; at = 0; active = null; set("connecting"); render();
+    if (!focused()) { C.fix = ""; C.err = "Open a plot first: the call is about the plot on the screen."; return draw(); }
+    Object.assign(C, { on: true, fix: "", err: "", you: "", it: "", muted: false, id: "", log: [] }); talking = fresh = false; queue = []; at = 0; active = null; set("connecting"); render();
     try {
       ear = new AudioContext(); mouth = new AudioContext({ sampleRate: 24000 }); mouth.resume();  // in the click, or the browser keeps them silent
       vol = mouth.createGain(); out = mouth.createAnalyser(); out.fftSize = 256; vol.connect(out); out.connect(mouth.destination);
@@ -116,7 +118,8 @@ window.CALL = (() => {
       pingT = setInterval(() => api("ping", { id: C.id }).then(r => { if (r.status === 410) end("The room ended the call. Press Call to start again."); }, () => {}), 20000);
       timer = setInterval(tick, 60);
     } catch (e) {
-      const why = { NotAllowedError: "The microphone is blocked: allow it for this address in the browser's site settings, and for the browser in System Settings › Privacy & Security › Microphone.", NotFoundError: "No microphone found." }[e.name];
+      const [text, link] = blocked(navigator.userAgent), why = { NotAllowedError: text, NotFoundError: "No microphone found." }[e.name];
+      if (e.name === "NotAllowedError") C.fix = link;
       end(why || `The call did not start: ${e.message || e}`);
     }
   }
@@ -144,7 +147,7 @@ window.CALL = (() => {
   document.addEventListener("click", e => {
     const t = e.target.closest("[data-call]"); if (!t) return;
     const k = t.dataset.call;
-    if (k === "end") end(); if (k === "clear") { C.err = ""; draw(); }
+    if (k === "end") end(); if (k === "clear") { C.err = C.fix = ""; draw(); }
     if (k === "mute") { C.muted = !C.muted; mic.getTracks().forEach(x => { x.enabled = !C.muted; }); draw(); }
     if (k === "hush" && (sounding() || active)) { api("stop", { id: C.id, heard: heardOf() }); hush(); active = null; fresh = false; set("listening"); }
   });

@@ -35,6 +35,7 @@ run < <(sleep 1) > out 2>&1
 ok 'grep -q -- "--with claude-agent-sdk==9.9.9 python" args' "room: later starts take that one, already here, and never wait for a download"
 touch broken; run < <(sleep 3) > out 2>&1; rc=$?
 ok '[ $rc -eq 3 ] && grep -q "no figures" out' "a room that does not start: its exit code and its message come through at once"
+if command -v node > /dev/null; then ok '(cd "$SRC" && node tools/app-test.mjs)' "page: what the app asks before closing, and the blocked microphone"; fi
 if command -v swiftc > /dev/null; then
   ok 'swiftc -swift-version 6 -parse-as-library -o ceteris "$SRC/app/Ceteris.swift" && ./ceteris --selftest' "app: it compiles and its own checks pass"
 fi

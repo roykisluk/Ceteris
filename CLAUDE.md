@@ -63,3 +63,8 @@ the example room at `/demo/`.
   A room started by hand still waits.
 - **2026-12-24 — killing the room leaves the speech process.** `voice.py` has a session of its own, on purpose, so `app/room.sh` lists the
   room's whole process tree before it kills it. A speech process that another room started is not in that tree and stays.
+- **2026-12-24 — asking before a quit in a SwiftUI app.** A `Window` closes before the app is asked whether it may quit, so a Cancel would
+  leave an app with no window. Fix: `CloseIsQuit` sits in front of SwiftUI's own window delegate and turns every close into a quit. Call
+  `NSApp.terminate` straight from there, never inside `DispatchQueue.main.async`: the quit waits in a nested run loop, and by our reading
+  (not tried) the main queue would not serve the question's answer there. To test a sheet or a refused microphone, build a copy
+  with its own bundle id and port, whose permission callback waits 40 s and then says `.deny`.
