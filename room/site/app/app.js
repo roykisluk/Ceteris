@@ -712,8 +712,19 @@ window.agent = {
 };
 
 /* ---------- start ---------- */
+// what the page says while the index is made: [PDFs read, PDFs to read] of dashboard.py's /reading; [0, 0]: nothing new to read
+const waitText = ([done, all]) => !all ? "Loading the index…" : done < all ? `Reading the plots: ${done.toLocaleString("en")} of ${all.toLocaleString("en")} files. Only new and changed files are read, so the next start is quick.` : "All files read. Putting the room together…";
+async function loadIndex() {
+  const el = document.querySelector("#main .empty"); let on = true;
+  const t = setInterval(async () => {  // a published copy has no /reading: its first answer is no list, and the asking stops
+    try { const n = await (await fetch("reading")).json(); if (on && Array.isArray(n)) el.textContent = waitText(n); else clearInterval(t); } catch (e) { clearInterval(t); }
+  }, 500);
+  try { return await (await fetch("index.json")).json(); }
+  catch (e) { el.textContent = "The room could not read this project, or it has stopped. Reload the page to try again."; throw e; }
+  finally { on = false; clearInterval(t); }
+}
 (async () => {
-  I = await (await fetch("index.json")).json();
+  I = await loadIndex();
   P = I.plots;
   I.findings.forEach(f => f.plots.forEach(([pid, k]) => { if (P[pid] && P[pid].files[k] && !DEF[pid]) DEF[pid] = parse(pid, k); INF.add(pid); }));
   // the room opens empty, nothing ticked, only the newest sitting unfolded (10-21)

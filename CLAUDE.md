@@ -68,3 +68,9 @@ the example room at `/demo/`.
   `NSApp.terminate` straight from there, never inside `DispatchQueue.main.async`: the quit waits in a nested run loop, and by our reading
   (not tried) the main queue would not serve the question's answer there. To test a sheet or a refused microphone, build a copy
   with its own bundle id and port, whose permission callback waits 40 s and then says `.deny`.
+- **2026-12-24 — a big project looked stuck in the Mac app.** Symptom: "Loading the index…" for over a minute at every start, on a project of
+  some 8,000 PDFs. Root cause: `pdftotext` ran 3,200 times, one after another, for 2,880 files (title, type, matching text and variables
+  each asked for themselves), and nothing outlived the process; a program start costs far more on a Mac than on a Linux server. Fix: one
+  reader for all four (`pdf_text`), its text on disk (`text.db`), `read_ahead()` with several at once, one build for all who wait
+  (`index_json`), and a count on the page (`/reading`). `tools/index-cache-test.py` holds the index to the one made without the cache.
+  Lesson: the example has nine plots; try a change to a start on a copy of a big project (`cp -c` copies one in seconds on a Mac).

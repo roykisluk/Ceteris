@@ -85,6 +85,11 @@ edit of a script counts as a change.
   English or Hebrew; it answers aloud, in English, about three seconds after you stop. Talk over it and it goes quiet at
   once and listens. Switch plots in mid-call and it sees the new one. See *The live call* below.
 
+## A big project
+A first start reads the text of every PDF the room shows, several at once, and the page counts them: about ten seconds for 2,900 files on a
+Mac. The text is kept in `~/.cache/<name>-png/text.db`, beside the drawn pages, so a later start reads only new and changed files.
+Deleting that folder is safe; the next start fills it again.
+
 ## Publishing (optional)
 `--export DIR` writes the room as static files that any static host can serve. The built-in recipe is Cloudflare Pages
 behind Cloudflare Access:

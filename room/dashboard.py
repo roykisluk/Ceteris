@@ -23,9 +23,11 @@ served, and nothing is written but .room/runs.tsv (what each output was made fro
 the room, with --claude only: archiving a plot (.room/archived.tsv, /api/archive), the importance mark
 (.room/importance.tsv, /api/importance). Standard library, plus poppler's pdftoppm to show a PDF's page 1 as an image.
 """
-import argparse, csv, glob, hashlib, html, json, mimetypes, os, queue, re, secrets, shutil, subprocess, sys, tempfile, threading, time, urllib.request
+import argparse, contextlib, csv, glob, hashlib, html, json, mimetypes, os, queue, re, secrets, shutil, sqlite3, subprocess, sys, tempfile, threading, time, urllib.request
 from collections import Counter, defaultdict
+from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from multiprocessing.pool import ThreadPool
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 from project import CFG, DATA, NAME, PEOPLE, ROOT, TITLE  # the project and its .room/config.toml (room/project.py)
@@ -211,6 +213,108 @@ def sidecar(d, name):
         return json.load(fh)
 
 
+# What pdftotext reads in the first two pages of a PDF, kept on disk between starts (12-24): starting a program for each of
+# some thousand PDFs took a big project over a minute at every start. One table in PNG_DIR, {path: (size, mtime, text)}.
+# Without a disk to write to, or with a damaged file, the room only starts slower.
+KEPT, KEPT_LOCK = None, threading.RLock()
+READING = [0, 0]  # [PDFs read, PDFs to read] of the last read_ahead(): the page shows it while it waits for the index
+
+
+def text_db():
+    con = sqlite3.connect(os.path.join(PNG_DIR, "text.db"), timeout=10)
+    con.execute("CREATE TABLE IF NOT EXISTS pdf (path TEXT PRIMARY KEY, size INTEGER, mtime INTEGER, text TEXT)")
+    return con
+
+
+def kept():
+    """The table in memory, read once. Files that are gone leave it here."""
+    global KEPT
+    with KEPT_LOCK:
+        if KEPT is None:
+            KEPT = {}
+            for again in (True, False):
+                try:
+                    os.makedirs(PNG_DIR, exist_ok=True)
+                    with contextlib.closing(text_db()) as con, con:
+                        KEPT = {p: (n, t, x) for p, n, t, x in con.execute("SELECT * FROM pdf")}
+                        gone = [(p,) for p in KEPT if not os.path.isfile(os.path.join(ROOT, p))]
+                        con.executemany("DELETE FROM pdf WHERE path = ?", gone)
+                    for p, in gone:
+                        del KEPT[p]
+                    break
+                except sqlite3.OperationalError:  # locked, or no place to write: this start goes without
+                    break
+                except sqlite3.DatabaseError:  # damaged: made anew, once
+                    if again:
+                        with contextlib.suppress(OSError):
+                            os.remove(os.path.join(PNG_DIR, "text.db"))
+                except OSError:
+                    break
+        return KEPT
+
+
+def keep(rows):
+    with KEPT_LOCK:
+        try:
+            with contextlib.closing(text_db()) as con, con:
+                con.executemany("INSERT OR REPLACE INTO pdf VALUES (?, ?, ?, ?)", rows)
+        except (sqlite3.Error, OSError):
+            pass
+
+
+def read_pdf(full):
+    """Runs pdftotext on a PDF, into memory; its row for keep(), or None when it could not be read."""
+    st, path = os.stat(full), os.path.relpath(full, ROOT)
+    r = subprocess.run(["pdftotext", "-l", "2", full, "-"], capture_output=True, text=True)
+    kept()[path] = (st.st_size, st.st_mtime_ns, r.stdout)
+    return None if r.returncode else (path, *kept()[path])
+
+
+def unread(full):
+    """Is this PDF new, or changed since its text was kept?"""
+    st, k = os.stat(full), kept().get(os.path.relpath(full, ROOT))
+    return not k or k[:2] != (st.st_size, st.st_mtime_ns)
+
+
+def pdf_text(full):
+    """The text of a PDF's first two pages, a form feed after each."""
+    if unread(full) and (row := read_pdf(full)):
+        keep([row])
+    return kept()[os.path.relpath(full, ROOT)][2]
+
+
+def page_1(full):
+    """The text of page 1, as pdftotext -l 1 gives it."""
+    one, feed, _ = pdf_text(full).partition("\f")
+    return one + feed
+
+
+def read_ahead(paths):
+    """Reads the PDFs among `paths` that are new or changed, several at once: half the cores, at most 8. What it cannot
+    read is left to pdf_text's own caller."""
+    if not shutil.which("pdftotext"):
+        return
+    todo = [full for p in dict.fromkeys(paths) if p.endswith(".pdf") and os.path.isfile(full := os.path.join(ROOT, p)) and unread(full)]
+    READING[:] = [0, len(todo)]
+    if not todo:
+        return
+
+    def one(full):
+        try:
+            return read_pdf(full)
+        except (OSError, ValueError):
+            return None
+    rows = []
+    with ThreadPool(max(2, min(8, (os.cpu_count() or 2) // 2))) as pool:  # its threads never hold up a quit
+        for row in pool.imap_unordered(one, todo):
+            READING[0] += 1
+            rows += [row] if row else []
+            if len(rows) >= 200:  # as it goes: a first start that is cut short is not all lost
+                keep(rows)
+                rows = []
+    keep(rows)
+
+
 TITLES = {}  # (path, mtime) -> title; ponytail: in-memory and unbounded, like PNG
 
 
@@ -228,7 +332,7 @@ def out_title(path):
         with open(stem + ".txt", encoding="utf-8") as fh:
             t = re.split(r"(?<=[a-z0-9%])\.\s", fh.read().strip(), maxsplit=1)[0].rstrip(".")
     elif ext == ".pdf" and path.startswith(("figures/", "out/")) and shutil.which("pdftotext"):
-        x = subprocess.run(["pdftotext", "-l", "1", full, "-"], capture_output=True, text=True).stdout
+        x = page_1(full)
         for para in re.split(r"\n\s*\n", x):
             ls = [l.strip() for l in para.strip().splitlines()]
             if not ls or not ls[0][:1].isupper():
@@ -286,7 +390,7 @@ def plot_type(path):
             with open(stem + ".txt", encoding="utf-8") as fh:
                 t = fh.read()
         elif path.endswith(".pdf") and shutil.which("pdftotext"):
-            t = subprocess.run(["pdftotext", "-l", "1", full, "-"], capture_output=True, text=True).stdout
+            t = page_1(full)
         s = (path + " " + t).lower().replace("_", " ")
         PTYPE[key] = next((n for n, r in PTYPES if re.search(r, s)), "other")
     return PTYPE[key]
@@ -304,9 +408,9 @@ def base(key):
 
 
 def index(scanned, ftext, side, titler=lambda path: "", names={}, vars_of=lambda path: [], typer=lambda path: "other",
-          read_of=lambda path, mtime: ""):
+          read_of=lambda path, mtime: "", ahead=lambda paths: None):
     """scan() output, docs/findings.md text, sidecar reader, title reader, chosen names {plot id: title}
-    (.room/titles.tsv), mini-codebook reader (variables), read-date reader (reads) -> {plots, findings, scripts} for
+    (.room/titles.tsv), mini-codebook reader (variables), read-date reader (reads), read_ahead() -> {plots, findings, scripts} for
     /index.json.
 
     A plot's axes are its sidecar's option axes in their order, plus "version" when it has more than one _vK;
@@ -338,6 +442,7 @@ def index(scanned, ftext, side, titler=lambda path: "", names={}, vars_of=lambda
                 p["raw"].append((f, d, [(v["axis"], v["value"], v["rank"]) for v in sc["variant"]] if sc else []))
                 if pid not in members[f"{nn}_{fn}"]:
                     members[f"{nn}_{fn}"].append(pid)
+    ahead([f"{d}/{f['name']}" for p in plots.values() for f, d, _ in p["raw"]])
     by_path = {}
     for pid, p in plots.items():
         raw = p.pop("raw")
@@ -516,7 +621,7 @@ def seen(path):
             top = text.split("\\midrule", 1)[0].rsplit("\\toprule", 1)[-1]
             heads = [re.sub(r"\\[a-zA-Z]+\*?(\{[^{}]*\})?|[{}\\]", " ", c).strip() for c in top.split("&")]
     elif ext == "pdf" and shutil.which("pdftotext"):
-        text = subprocess.run(["pdftotext", "-l", "2", full, "-"], capture_output=True, text=True).stdout
+        text = pdf_text(full)
     cap = full.rsplit(".", 1)[0] + ".txt"
     if path.startswith("figures/") and os.path.isfile(cap):
         with open(cap, encoding="utf-8") as fh:
@@ -524,16 +629,17 @@ def seen(path):
     return text, [h for h in heads if h]
 
 
-def variables(path, undefined=False):
+def variables(path, undefined=False, known=None):
     """The mini codebook of an output, [[name, definition]] (or the code-like names it leaves undefined); [] for a
-    codebook itself or a missing file. Cached by modification time, like TITLES."""
+    codebook itself or a missing file. Cached by modification time, like TITLES. `known`: (books(), fields(), glossed()),
+    read once for a whole index."""
     full = os.path.join(ROOT, path)
     if "_csv_codebook_" in path or not os.path.isfile(full):
         return []
     key = (path, os.path.getmtime(full))
     if key not in VARS:
-        own = BOOK.match(os.path.basename(path))
-        VARS[key] = define(*seen(path), books(), own[1] if own and path.startswith("tables/") else None, fields(), glossed())
+        own, (B, F, V) = BOOK.match(os.path.basename(path)), known or (books(), fields(), glossed())
+        VARS[key] = define(*seen(path), B, own[1] if own and path.startswith("tables/") else None, F, V)
     return VARS[key][1 if undefined else 0]
 
 
@@ -833,7 +939,7 @@ def page_text(path):
             with open(cap, encoding="utf-8") as fh:
                 PAGE[key] = fh.read()
         elif full.endswith(".pdf") and shutil.which("pdftotext"):  # without poppler the page is drawn nowhere: pdf_png says so
-            x = subprocess.run(["pdftotext", "-l", "1", full, "-"], capture_output=True, text=True).stdout
+            x = page_1(full)
             PAGE[key] = " ".join(l.strip() for l in x.splitlines() if l.strip() and not re.fullmatch(r"[-−\d.,%\s]+", l.strip()))[:600]
         else:
             PAGE[key] = ""
@@ -843,8 +949,10 @@ def page_text(path):
 def index_now(bundled=True):
     """The room's index; bundled=False leaves the loose plots as they were (--about-todo's rows are kept per member)."""
     read_of, sittings = reads_now()
-    ix = dict(index(scan(), findings_text(), sidecar, out_title, names(), variables, plot_type, read_of), sittings=sittings)
-    plots, scripts = results(read_of, names())
+    by, known = results_files(), (books(), fields(), glossed())
+    ix = dict(index(scan(), findings_text(), sidecar, out_title, names(), lambda path: variables(path, known=known), plot_type, read_of,
+                    lambda paths: read_ahead(paths + [fs[0]["path"] for fs in by.values()])), sittings=sittings)
+    plots, scripts = results(by, read_of, names())
     ix["plots"].update(plots)
     ix["scripts"] += scripts
     for pid, t in tags().items():
@@ -879,6 +987,19 @@ def index_now(bundled=True):
     return ix
 
 
+INDEX, INDEX_LOCK = [0.0, b""], threading.Lock()  # [when the last build ended, its JSON]
+
+
+def index_json():
+    """index_now() as JSON, built once for all who wait for it: a call that came while one was being built takes that one."""
+    came = time.monotonic()
+    with INDEX_LOCK:
+        if INDEX[0] < came:
+            INDEX[1] = json.dumps(index_now(), ensure_ascii=False).encode()
+            INDEX[0] = time.monotonic()
+        return INDEX[1]
+
+
 # Results figures stay where the readback files them, out/<NN_function_vK>/RELEASE/ (10-20): one
 # plot per function and file name, its versions on a version axis as in index(); no caption file, so the title is the
 # page's own. Only RELEASE/ (the checked set); on the hosted copy too, every version since the floor (10-20).
@@ -887,7 +1008,8 @@ RESULTS_CODE = str(CFG.get("results_code", "code/results")).rstrip("/") + "/"  #
 RESULTS_FIG = re.compile(r"^out/\d{2,3}_[\w-]+_v\d+/RELEASE/[^/]+\.(pdf|png)$")
 
 
-def results(read_of=lambda path, mtime: "", names={}):
+def results_files():
+    """{(script number, function, file name): its versions, the newest first}, from out/."""
     by = defaultdict(list)
     for stem in sorted(ls("out")):
         rel = os.path.join(ROOT, "out", stem, "RELEASE")
@@ -896,9 +1018,14 @@ def results(read_of=lambda path, mtime: "", names={}):
         for n in os.listdir(rel):
             if RESULTS_FIG.match(p := f"out/{stem}/RELEASE/{n}"):
                 by[(m["nn"], m["fn"], n)].append(dict(k=int(m["k"]), path=p, mtime=os.path.getmtime(os.path.join(ROOT, p))))
+    for fs in by.values():
+        fs.sort(key=lambda f: -f["k"])
+    return by
+
+
+def results(by, read_of=lambda path, mtime: "", names={}):
     plots, scripts = {}, defaultdict(list)
     for (nn, fn, n), fs in sorted(by.items()):
-        fs.sort(key=lambda f: -f["k"])
         top, pid, many = fs[0], f"out/{nn}_{fn}/{n}", len(fs) > 1
         name = pretty(f"{nn}_{n.rsplit('.', 1)[0]}")
         plots[pid] = dict(id=pid, kind="figure", script=f"{RESULTS_CODE}{nn}_{fn}_v{top['k']}.py", nn=nn, name=name,
@@ -930,6 +1057,7 @@ WORD = re.compile(r"[a-z][a-z'-]{2,}")
 OPTIONS = os.path.join(DATA, "options.tsv")
 
 
+@lru_cache(maxsize=None)  # bundle() asks for each name once per name beside it
 def tokens(name):
     """A file name less its script number -> its tokens; two years in a row are one window (2012_2019 -> 2012–2019)."""
     out = []
@@ -2292,7 +2420,9 @@ class Handler(BaseHTTPRequestHandler):  # GET, plus POST for the Claude panel un
         if path in ("/", "/all"):
             return self.send(200, (overview() if path == "/" else page()).encode(), "text/html; charset=utf-8")
         if path == "/index.json":
-            return self.send(200, json.dumps(index_now(), ensure_ascii=False).encode(), "application/json")
+            return self.send(200, index_json(), "application/json")
+        if path == "/reading":  # how far the build that /index.json waits for has come
+            return self.send(200, json.dumps(READING).encode(), "application/json")
         if path == "/room":
             return self.send(200, room_page().encode(), "text/html")
         if HUB is not None and path.startswith("/vad/") and path[5:] in VAD:
@@ -2974,7 +3104,7 @@ if __name__ == "__main__":
             print(f"{n} files for coauthors' questions in {HUB.reader_dir}")
     srv = ThreadingHTTPServer(("127.0.0.1", a.port), Handler)
     srv.daemon_threads = True  # open event streams do not keep Ctrl-C waiting
-    threading.Thread(target=index_now, daemon=True).start()  # fills the title and type caches: a cold index takes ~10 s
+    threading.Thread(target=index_json, daemon=True).start()  # so the first page finds it built, or under way
     print(f"http://127.0.0.1:{a.port}/  (Ctrl-C to stop)", flush=True)
     if a.claude:
         print(f"control room with Claude: http://127.0.0.1:{a.port}/room?token={TOKEN}", flush=True)

@@ -34,6 +34,7 @@ a.btn { text-decoration:none; color:var(--text); }
 .ttl { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1; min-width:0; }
 .missing { color:var(--pit); font-size:11.5px; }
 .empty { color:var(--muted); padding:20px; }
+main > .empty:only-child { grid-column:1 / -1; }  /* the wait for the index: the whole width, not the tree's column */
 .hint { color:var(--muted); font-size:11px; }
 .spacer { flex:1; }
 
