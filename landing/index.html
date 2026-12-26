@@ -81,15 +81,24 @@ h3 { font-size:22px; line-height:1.2; letter-spacing:-.015em; font-weight:700; m
 .panel { background:var(--wash); border-radius:18px; padding:40px; display:flex; justify-content:center; }
 .panel img { width:min(300px, 100%); border:1px solid var(--line); border-radius:10px; box-shadow:0 16px 40px -18px rgba(24,32,43,.3); }
 .panel.v { background:#f1edfb; }
+.panel.n { background:#10151d; padding:24px; }
+.panel.n img { width:100%; border-color:#2b3442; }
 .row.flip .panel { order:-1; }
 
 .three { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:40px; border-top:1px solid var(--line); padding-top:40px; }
 .three p { color:var(--muted); margin:0; font-size:16px; }
 
+.call { display:grid; grid-template-columns:minmax(0, 1fr) minmax(0, 1fr); gap:56px; align-items:start; }
+.call p { color:var(--muted); font-size:19px; margin:0 0 16px; }
+.call dl { margin:0; }
+.call dt { font-weight:700; font-size:18px; letter-spacing:-.01em; }
+.call dd { margin:4px 0 26px; color:var(--muted); }
+
 /* try it */
 .try pre { background:var(--ink); color:#e5e9ef; font:400 14.5px/1.7 var(--mono); padding:22px 24px; border-radius:14px; overflow-x:auto; margin:0 0 20px; }
 .try pre .c { color:#8a95a5; }
 .try p { color:var(--muted); max-width:44em; }
+.try h3 { margin-top:44px; }
 .end { text-align:center; padding:112px 0 96px; }
 .end h2 { margin:0 auto 26px; }
 footer { border-top:1px solid var(--line); padding:28px 0 40px; color:var(--muted); font-size:14px; }
@@ -99,7 +108,7 @@ footer a { color:var(--muted); }
 @media (max-width: 860px) {
   .hero { padding-top:40px; }
   section { padding-top:72px; }
-  .toy, .row, .three { grid-template-columns:minmax(0, 1fr); gap:28px; }
+  .toy, .row, .three, .call { grid-template-columns:minmax(0, 1fr); gap:28px; }
   .row.flip .panel { order:0; }
   .row { padding-top:56px; }
   .panel { padding:24px; }
@@ -161,6 +170,29 @@ footer a { color:var(--muted); }
     </div>
     <div class="panel v"><img src="details.webp" width="720" height="1257" alt="The details panel: the event study's question, method and conclusion, then its equation and notation."></div>
   </div>
+  <div class="row">
+    <div>
+      <h3>Light, dark, or as your computer has it</h3>
+      <p>The room starts on Auto and follows your computer, also while it is open. Pick Light or Dark once and every project's room on that computer keeps it. Your plots stay on white either way, as they will print.</p>
+    </div>
+    <div class="panel n"><img src="dark.webp" width="1600" height="965" alt="The same room in dark: the plot tree, four cards with their plots on white, and the details."></div>
+  </div>
+</section>
+
+<section class="wrap call">
+  <div>
+    <h2>Talk a plot through with Claude.</h2>
+    <p>Press Call with a plot open and ask about it aloud, in English or Hebrew. Claude answers in a spoken voice, in English, about three seconds after you stop. Talk over it and it goes quiet and listens. Open another plot in the middle of the call and it sees that one.</p>
+    <p>The questions and answers are kept as cards beside the plot.</p>
+  </div>
+  <dl>
+    <dt>Your voice stays on your machine</dt>
+    <dd>The speech models are open ones and run where the room runs. Claude gets the text of what you say, as it does when you type.</dd>
+    <dt>It reads the numbers first</dt>
+    <dd>List the result rows behind a figure and they go along with your question, typed or spoken.</dd>
+    <dt>It is optional, and yours alone</dt>
+    <dd>Asking and calling use your own Claude Code login. The copy you share has no call in it. The first call downloads about 4 GB of speech models, and a graphics card or an Apple chip makes it quick.</dd>
+  </dl>
 </section>
 
 <section class="wrap">
@@ -175,7 +207,7 @@ footer a { color:var(--muted); }
     </div>
     <div>
       <h3>Ask Claude about a plot</h3>
-      <p>An optional panel answers questions about the plot in focus with Claude Code, on your own login. It is for the project's owner only: the published copy has none.</p>
+      <p>An optional panel answers typed questions about the plot in focus with Claude Code. When an answer needs data or a script the project does not have, it says so and offers to open a GitHub issue. By default the shared copy has no panel.</p>
     </div>
   </div>
 </section>
@@ -185,7 +217,10 @@ footer a { color:var(--muted); }
   <pre><code style="background:none;padding:0;font-size:inherit">git clone __REPO__ Ceteris
 python3 Ceteris/room/dashboard.py --project Ceteris/example
 <span class="c"># then open http://127.0.0.1:8765/room</span></code></pre>
-  <p>You need Python 3.11 or newer, and poppler to show PDF figures. For your own project, clone Ceteris beside it and run <code>python3 ../Ceteris/room/dashboard.py --project .</code> from the project's folder. Nothing leaves your machine unless you publish it.</p>
+  <p>You need Python 3.11 or newer, and poppler to show PDF figures. For your own project, clone Ceteris beside it and run <code>python3 ../Ceteris/room/dashboard.py --project .</code> from the project's folder. Your files stay on your machine unless you publish them or ask Claude about them.</p>
+  <h3>Or as a Mac app</h3>
+  <pre><code style="background:none;padding:0;font-size:inherit">Ceteris/app/install.sh path/to/your/project</code></pre>
+  <p>This builds Ceteris.app and puts it in Applications. Click it and the last project's room opens in its own window, with the Claude panel and the call; the menu at the top switches projects, and closing the window ends the room. It needs Xcode's command line tools, <code>uv</code> and poppler. A project with thousands of PDFs takes a few seconds to open after the first time.</p>
 </section>
 
 <div class="wrap end">
