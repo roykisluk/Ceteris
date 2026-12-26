@@ -1,5 +1,7 @@
 # Ceteris
 
+**Website: [ceteris.roykisluk.com](https://ceteris.roykisluk.com)**, with a [live demo](https://ceteris.roykisluk.com/demo/).
+
 A dashboard for an empirical research project. It reads the figures and tables your scripts already write, and shows
 them as a *room*: one card per plot, its versions and variants behind switches, grouped by the date you read each
 result. You run it on your own project; nothing is uploaded unless you publish it yourself.

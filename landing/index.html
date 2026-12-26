@@ -91,6 +91,9 @@ h3 { font-size:22px; line-height:1.2; letter-spacing:-.015em; font-weight:700; m
 .call { display:grid; grid-template-columns:minmax(0, 1fr) minmax(0, 1fr); gap:56px; align-items:start; }
 .call p { color:var(--muted); font-size:19px; margin:0 0 16px; }
 .call dl { margin:0; }
+.call figure { grid-column:1 / -1; margin:0; }
+.call img { display:block; width:100%; height:auto; border:1px solid var(--line); border-radius:14px; }
+.call figcaption { text-align:center; color:var(--muted); font-size:14px; margin-top:14px; }
 .call dt { font-weight:700; font-size:18px; letter-spacing:-.01em; }
 .call dd { margin:4px 0 26px; color:var(--muted); }
 
@@ -193,6 +196,10 @@ footer a { color:var(--muted); }
     <dt>It is optional, and yours alone</dt>
     <dd>Asking and calling use your own Claude Code login. The copy you share has no call in it. The first call downloads about 4 GB of speech models, and a graphics card or an Apple chip makes it quick.</dd>
   </dl>
+  <figure>
+    <img src="call.webp" width="2400" height="1448" alt="A call about the event study: the plot is open in the middle, a bar below it shows the question asked aloud, So did employment not fall, or can we just not tell?, and the answer Claude is speaking; earlier questions and answers are cards on the right.">
+    <figcaption>A call about the event study. The bar shows what was said; the study and this exchange are made up.</figcaption>
+  </figure>
 </section>
 
 <section class="wrap">
